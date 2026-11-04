@@ -42,7 +42,12 @@ func newForwarder(phoenixURL, secret string) *forwarder {
 	return &forwarder{
 		url:    phoenixURL + "/bridge/messages",
 		secret: secret,
-		http:   &http.Client{Timeout: 15 * time.Second},
+		// Never follow redirects: a 3xx means the request hit the wrong thing (e.g. an https
+		// redirect landing on a login page that answers 200) and must not look delivered.
+		http: &http.Client{
+			Timeout:       15 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 		sleep: func(ctx context.Context, d time.Duration) {
 			select {
 			case <-ctx.Done():
@@ -52,13 +57,16 @@ func newForwarder(phoenixURL, secret string) *forwarder {
 	}
 }
 
-// send posts body with retries. 401/413/422 are permanent and dropped.
+// send posts body with retries. 3xx and 4xx (except 408/429) are permanent and dropped.
 func (f *forwarder) send(ctx context.Context, id string, body []byte) {
 	backoff := baseBackoff
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		status, err := f.post(ctx, body)
 		switch {
 		case err == nil && status/100 == 2:
+			return
+		case err == nil && status >= 300 && status < 400:
+			log.Printf("forward %s: LOST: unexpected redirect status %d (misrouted PHOENIX_URL?), dropping", id, status)
 			return
 		case err == nil && status >= 400 && status < 500 && status != 408 && status != 429:
 			log.Printf("forward %s: permanent failure status %d, dropping", id, status)

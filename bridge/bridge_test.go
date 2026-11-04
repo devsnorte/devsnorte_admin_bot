@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -402,5 +405,36 @@ func TestForwarderRetryClassification(t *testing.T) {
 		if calls.Load() != wantCalls {
 			t.Errorf("status %d: %d calls, want %d", status, calls.Load(), wantCalls)
 		}
+	}
+}
+
+func TestForwarderDoesNotFollowRedirects(t *testing.T) {
+	var targetCalls, srcCalls atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetCalls.Add(1)
+		w.WriteHeader(200) // like a login page: looks like success
+	}))
+	defer target.Close()
+	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srcCalls.Add(1)
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer src.Close()
+
+	f := newForwarder(src.URL, "s")
+	f.sleep = func(context.Context, time.Duration) {}
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	defer log.SetOutput(os.Stderr)
+	f.send(context.Background(), "id", []byte(`{}`))
+
+	if targetCalls.Load() != 0 {
+		t.Error("redirect was followed")
+	}
+	if srcCalls.Load() != 1 {
+		t.Errorf("%d calls, want 1 (3xx is permanent, no retry)", srcCalls.Load())
+	}
+	if !strings.Contains(logs.String(), "LOST") {
+		t.Errorf("redirect not logged loudly: %q", logs.String())
 	}
 }
