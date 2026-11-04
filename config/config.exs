@@ -36,7 +36,10 @@ config :devsnorte_admin_bot, Oban,
   engine: Oban.Engines.Lite,
   notifier: Oban.Notifiers.PG,
   repo: DevsnorteAdminBot.Repo,
-  queues: [moderation: 2, actions: 1]
+  # ponytail: moderation runs one job at a time so the strike count read in
+  # apply_verdict can't race another violation from the same member. Fine for a
+  # community group's volume; partition by member if throughput ever matters.
+  queues: [moderation: 1, actions: 1]
 
 config :devsnorte_admin_bot, :moderation,
   enforcement: false,
