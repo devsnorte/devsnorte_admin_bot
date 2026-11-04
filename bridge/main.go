@@ -66,7 +66,20 @@ func newClient(ctx context.Context) (*whatsmeow.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load device: %w", err)
 	}
-	return whatsmeow.NewClient(device, waLog.Stdout("wa", "INFO", true)), nil
+	client := whatsmeow.NewClient(device, waLog.Stdout("wa", "INFO", true))
+	client.AddEventHandler(func(evt any) {
+		if lo, ok := evt.(*events.LoggedOut); ok {
+			fmt.Fprintf(os.Stderr, "logged out by WhatsApp (on_connect=%v reason=%v); session deleted\n", lo.OnConnect, lo.Reason)
+		}
+	})
+	return client, nil
+}
+
+func signalOnce(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
 }
 
 func runLink(ctx context.Context) error {
@@ -82,16 +95,56 @@ func runLink(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// After pairing, the server restarts the stream and the new companion must log in and
+	// finish its first sync. Disconnecting before that leaves it half-registered and the phone
+	// drops it, so wait for Connected + OfflineSyncCompleted before returning.
+	connected := make(chan struct{}, 1)
+	synced := make(chan struct{}, 1)
+	client.AddEventHandler(func(evt any) {
+		switch evt.(type) {
+		case *events.Connected:
+			signalOnce(connected)
+		case *events.OfflineSyncCompleted:
+			signalOnce(synced)
+		}
+	})
 	if err := client.Connect(); err != nil {
 		return err
 	}
 	defer client.Disconnect()
+	// PAIR_PHONE (digits with country code, e.g. 5591...) switches to pairing-code linking:
+	// WhatsApp > Linked devices > Link with phone number instead.
+	phone := os.Getenv("PAIR_PHONE")
+	codeShown := false
 	for item := range qrChan {
 		switch item.Event {
 		case "code":
+			if phone != "" {
+				if codeShown {
+					continue
+				}
+				code, err := client.PairPhone(ctx, phone, true, whatsmeow.PairClientChrome, "Chrome (Linux)")
+				if err != nil {
+					return fmt.Errorf("request pairing code: %w", err)
+				}
+				fmt.Println("Pairing code (WhatsApp > Linked devices > Link with phone number instead):", code)
+				codeShown = true
+				continue
+			}
 			fmt.Println("Scan this QR in WhatsApp > Linked devices:")
 			qrterminal.GenerateHalfBlock(item.Code, qrterminal.L, os.Stdout)
 		case "success":
+			fmt.Println("paired; waiting for login to complete...")
+			select {
+			case <-connected:
+			case <-time.After(60 * time.Second):
+				return errors.New("paired but login did not complete within 60s; check Linked devices on the phone")
+			}
+			select {
+			case <-synced:
+			case <-time.After(60 * time.Second):
+				fmt.Println("initial sync not confirmed within 60s; session is stored, continuing")
+			}
 			fmt.Println("linked successfully")
 			return nil
 		default:
