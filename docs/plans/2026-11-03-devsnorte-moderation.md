@@ -715,7 +715,7 @@ Commit: `Verify Cloudflare Access JWT`.
 
 **Files:** `Dockerfile` (from `mix phx.gen.release --docker`), `bridge/Dockerfile`, `deploy/docker-compose.yml`, `deploy/README.md`
 
-- `bridge/Dockerfile`: `golang:1.25-bookworm` build with `CGO_ENABLED=1`, runtime `debian:bookworm-slim` + `ca-certificates`, volume `/data`.
+- `bridge/Dockerfile`: `golang:1.26-bookworm` (or newer; whatsmeow requires Go ≥ 1.26) build with `CGO_ENABLED=1`, runtime `debian:bookworm-slim` + `ca-certificates`, volume `/data`.
 - `deploy/docker-compose.yml` on deployment-host in its own directory (`~/devsnorte-admin-bot/`), NOT inside example-tunnel: services `app` (port `127.0.0.1:<free port>:4000`, volume for `DATABASE_PATH`, env from `.env`) and `bridge` (no published port; reaches `app` at `http://app:4000`, app reaches it at `http://bridge:8090`). Healthchecks use `127.0.0.1`, never `localhost` (deployment-host trap).
 - `deploy/README.md`: the steps below, written as a runbook.
 
@@ -731,9 +731,19 @@ Commit: `Add containers and deploy runbook`.
 
 ---
 
+## Changes made during execution (2026-11-04)
+
+The bridge review (verified against the whatsmeow source) changed the contract; see `bridge/README.md`:
+- Bridge forwards only content-bearing messages (a sender-key part shares the content's message id), strips the device part from `sender_jid`, forwards edits under the original id with `"edited": true`, and sends `sender_is_admin: null` when unknown. Signed requests are replay-protected.
+- Phoenix: image/other captions are classified; edits reset non-violation messages to `pending` and re-classify; a verdict only lands if the row is still `pending` with the same text (edits mid-classification can't be overwritten); punishments for unknown-admin senders become `:review` with `verdict["review_reason"] = "admin_status_unknown"`.
+- `moderation` queue concurrency is 1 (strike-count race).
+- The bridge needs Go ≥ 1.26 (whatsmeow's go.mod).
+
+Task 13 additions: a "Tentar novamente" button for `failed` actions (re-sets `pending` and re-enqueues `ActionWorker`); show `review_reason` in the review queue; show an "editada" badge when a message was re-moderated after an edit is not needed (no column) — skip.
+
 ## Later (not v1)
 
 - Links: resolve redirects/shorteners, check the final domain.
 - Images and stickers: Claude vision (or Jev images once production-ready).
-- Edited messages: whatsmeow emits `IsEdit`; classify the new text against the original id (an edit is a way to post something clean and then turn it into spam).
+- Durable bridge forwarding queue (today a Phoenix outage longer than ~5 min loses forwarded messages; they are logged as LOST).
 - Oban pruning/retention for old `messages` text.
