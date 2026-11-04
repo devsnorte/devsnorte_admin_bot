@@ -17,7 +17,8 @@ defmodule DevsnorteAdminBotWeb.BridgePlugTest do
         "sender_is_admin" => false,
         "kind" => "text",
         "text" => "bom dia",
-        "sent_at" => "2026-11-03T12:00:00Z"
+        "sent_at" => "2026-11-03T12:00:00Z",
+        "edited" => false
       },
       overrides
     )
@@ -48,6 +49,17 @@ defmodule DevsnorteAdminBotWeb.BridgePlugTest do
     assert deliver(build_conn(), body).status == 200
     assert Repo.aggregate(Message, :count) == 1
     assert [_one] = all_enqueued(worker: ModerateWorker)
+  end
+
+  test "signed edit re-moderates the stored message", %{conn: conn} do
+    assert deliver(conn, Jason.encode!(payload())).status == 200
+    Message |> Repo.get!("3EB0A1") |> Ecto.Changeset.change(status: :ok) |> Repo.update!()
+
+    body = Jason.encode!(payload(%{"edited" => true, "text" => "aposte agora"}))
+    assert deliver(build_conn(), body).status == 200
+
+    assert %Message{status: :pending, text: "aposte agora"} = Repo.get!(Message, "3EB0A1")
+    assert [_, _] = all_enqueued(worker: ModerateWorker)
   end
 
   test "tampered body is rejected", %{conn: conn} do

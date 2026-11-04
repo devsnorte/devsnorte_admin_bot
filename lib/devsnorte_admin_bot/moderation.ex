@@ -49,9 +49,65 @@ defmodule DevsnorteAdminBot.Moderation do
 
   Returns `{:ok, :new}`, `{:ok, :duplicate}` (bridge redelivery; nothing enqueued) or
   `{:error, changeset}`.
+
+  When `"edited"` is true (the bridge re-sends an edit under the original id):
+  an unknown id is ingested as new; a `:violation` message is already punished, so only its
+  text is refreshed (`{:ok, :edit_ignored}`); any other message is reset to `:pending` with the
+  new content and a fresh `ModerateWorker` job (`{:ok, :edited}`).
   """
-  @spec ingest(map()) :: {:ok, :new | :duplicate} | {:error, Ecto.Changeset.t()}
+  @spec ingest(map()) ::
+          {:ok, :new | :duplicate | :edited | :edit_ignored} | {:error, Ecto.Changeset.t()}
   def ingest(attrs) do
+    {edited, attrs} = Map.pop(attrs, "edited", false)
+
+    if edited == true, do: ingest_edit(attrs), else: ingest_new(attrs)
+  end
+
+  defp ingest_edit(attrs) do
+    Repo.transaction(fn ->
+      case Repo.get(Message, attrs["id"]) do
+        nil -> :not_found
+        message -> apply_edit(message, attrs)
+      end
+    end)
+    |> case do
+      {:ok, :not_found} -> ingest_new(attrs)
+      {:ok, outcome} -> broadcast_edit(outcome)
+      {:error, %Ecto.Changeset{} = changeset} -> {:error, changeset}
+    end
+  end
+
+  # sent_at stays the original; the edit's own timestamp is not the message's.
+  defp apply_edit(message, attrs) do
+    attrs = attrs |> Map.delete("sent_at") |> Map.put("member_id", message.member_id)
+    changeset = Message.ingest_changeset(message, attrs)
+
+    if changeset.valid?, do: persist_edit(message, changeset), else: Repo.rollback(changeset)
+  end
+
+  # Already punished: keep the latest text for the dashboard, never re-moderate.
+  defp persist_edit(%Message{status: :violation} = message, changeset) do
+    message |> Ecto.Changeset.change(Map.take(changeset.changes, [:text])) |> Repo.update!()
+    :edit_ignored
+  end
+
+  defp persist_edit(message, changeset) do
+    changeset
+    |> Ecto.Changeset.change(status: :pending, screen: nil, verdict: nil)
+    |> Repo.update!()
+
+    case Oban.insert(ModerateWorker.new(%{message_id: message.id})) do
+      {:ok, _job} -> :edited
+      {:error, reason} -> Repo.rollback(reason)
+    end
+  end
+
+  defp broadcast_edit(outcome) do
+    broadcast_changed()
+    {:ok, outcome}
+  end
+
+  defp ingest_new(attrs) do
     Multi.new()
     |> Multi.insert(:member, member_changeset(attrs),
       on_conflict: member_upsert(),
@@ -138,24 +194,24 @@ defmodule DevsnorteAdminBot.Moderation do
           {:ok, Policy.outcome()} | {:error, term()}
   def apply_verdict(%Message{} = message, screen, verdict, actor) do
     Multi.new()
-    |> Multi.run(:outcome, fn _repo, _changes ->
-      {:ok, Policy.decide(verdict, active_strike_count(message.member_id))}
+    |> Multi.run(:decision, fn _repo, _changes ->
+      {:ok, decide(message, verdict, active_strike_count(message.member_id))}
     end)
-    |> Multi.update(:message, fn %{outcome: outcome} ->
+    |> Multi.update(:message, fn %{decision: {outcome, verdict}} ->
       Ecto.Changeset.change(
         message,
         [status: outcome_status(outcome), verdict: verdict] ++ screen_change(screen)
       )
     end)
-    |> Multi.run(:infringement, fn _repo, %{outcome: outcome} ->
+    |> Multi.run(:infringement, fn _repo, %{decision: {outcome, verdict}} ->
       insert_infringement(outcome, message, verdict, actor)
     end)
-    |> Multi.run(:actions, fn _repo, %{outcome: outcome} ->
+    |> Multi.run(:actions, fn _repo, %{decision: {outcome, _verdict}} ->
       insert_actions(outcome, message, actor)
     end)
     |> Repo.transaction()
     |> case do
-      {:ok, %{outcome: outcome}} ->
+      {:ok, %{decision: {outcome, _verdict}}} ->
         broadcast_changed()
         {:ok, outcome}
 
@@ -163,6 +219,20 @@ defmodule DevsnorteAdminBot.Moderation do
         {:error, reason}
     end
   end
+
+  # Policy stays pure. If we cannot tell whether the sender is an admin, a punishing outcome
+  # becomes :review (a human decides) and the verdict records why.
+  defp decide(%Message{sender_is_admin: nil}, verdict, strikes) do
+    case Policy.decide(verdict, strikes) do
+      outcome when outcome in [:strike, :strike_and_ban, :ban] ->
+        {:review, Map.put(verdict, "review_reason", "admin_status_unknown")}
+
+      outcome ->
+        {outcome, verdict}
+    end
+  end
+
+  defp decide(_message, verdict, strikes), do: {Policy.decide(verdict, strikes), verdict}
 
   defp active_strike_count(member_id) do
     cutoff = DateTime.add(DateTime.utc_now(:second), -Policy.strike_window_days(), :day)

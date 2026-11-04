@@ -7,7 +7,7 @@ defmodule DevsnorteAdminBot.Moderation.Message do
   @primary_key {:id, :string, autogenerate: false}
   schema "messages" do
     field :group_jid, :string
-    field :sender_is_admin, :boolean, default: false
+    field :sender_is_admin, :boolean
     field :kind, Ecto.Enum, values: [:text, :image, :sticker, :other]
     field :text, :string
     field :sent_at, :utc_datetime

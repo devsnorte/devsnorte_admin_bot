@@ -17,7 +17,7 @@ defmodule DevsnorteAdminBot.Repo.Migrations.CreateModerationTables do
       add :id, :string, primary_key: true
       add :group_jid, :string, null: false
       add :member_id, references(:members, on_delete: :restrict), null: false
-      add :sender_is_admin, :boolean, null: false, default: false
+      add :sender_is_admin, :boolean
       add :kind, :string, null: false
       add :text, :text
       add :sent_at, :utc_datetime, null: false

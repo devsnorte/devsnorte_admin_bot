@@ -177,6 +177,50 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
     end
   end
 
+  describe "captions" do
+    test "an image with a bet caption is classified and punished like text" do
+      id = ingest(%{"kind" => "image", "text" => "aposte no tigrinho"})
+      stub_jev(@flagged)
+      stub_claude(verdict())
+
+      assert :ok = run(id)
+      assert message(id).status == :violation
+      assert [%Infringement{category: :bet}] = Repo.all(Infringement)
+    end
+
+    test "a sticker with no text is skipped" do
+      id = ingest(%{"kind" => "sticker", "text" => nil})
+      stub_jev_flunk()
+      assert :ok = run(id)
+      assert message(id).status == :skipped
+    end
+  end
+
+  describe "unknown admin status" do
+    test "high-confidence bet is downgraded to review with a reason" do
+      id = ingest(%{"sender_is_admin" => nil})
+      stub_jev(@flagged)
+      stub_claude(verdict())
+
+      assert :ok = run(id)
+      m = message(id)
+      assert m.status == :review
+      assert m.verdict["review_reason"] == "admin_status_unknown"
+      assert Repo.all(Infringement) == []
+      assert Repo.all(Action) == []
+      refute_enqueued(worker: ActionWorker)
+    end
+
+    test "clean message is ok" do
+      id = ingest(%{"sender_is_admin" => nil, "text" => "bom dia"})
+      stub_jev([category: :ok] ++ @low)
+      stub_claude_flunk()
+
+      assert :ok = run(id)
+      assert message(id).status == :ok
+    end
+  end
+
   describe "strike window" do
     test "third active strike removes the member" do
       id = ingest()

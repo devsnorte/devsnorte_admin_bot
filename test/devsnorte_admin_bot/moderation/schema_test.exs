@@ -43,7 +43,7 @@ defmodule DevsnorteAdminBot.Moderation.SchemaTest do
 
     member = Member |> Repo.get!(member.id) |> Repo.preload([:messages, :infringements, :actions])
 
-    assert [%Message{id: "MSG1", status: :pending, sender_is_admin: false}] = member.messages
+    assert [%Message{id: "MSG1", status: :pending, sender_is_admin: nil}] = member.messages
     assert [%Infringement{category: :bet, message_id: "MSG1"}] = member.infringements
     assert [%Action{kind: :delete_message, status: :pending, message_id: "MSG1"}] = member.actions
     assert member.status == :active

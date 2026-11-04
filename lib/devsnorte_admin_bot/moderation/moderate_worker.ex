@@ -18,7 +18,7 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorker do
       message.status != :pending ->
         :ok
 
-      message.sender_is_admin or message.kind != :text or blank?(message.text) ->
+      message.sender_is_admin == true or blank?(message.text) ->
         finish(message, :skipped)
 
       true ->

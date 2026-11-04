@@ -2,7 +2,7 @@ defmodule DevsnorteAdminBot.ModerationTest do
   use DevsnorteAdminBot.DataCase, async: false
 
   alias DevsnorteAdminBot.Moderation
-  alias DevsnorteAdminBot.Moderation.{Member, Message, ModerateWorker}
+  alias DevsnorteAdminBot.Moderation.{Infringement, Member, Message, ModerateWorker}
   alias DevsnorteAdminBot.Repo
 
   defp attrs(overrides \\ %{}) do
@@ -16,7 +16,8 @@ defmodule DevsnorteAdminBot.ModerationTest do
         "sender_is_admin" => false,
         "kind" => "text",
         "text" => "bom dia",
-        "sent_at" => "2026-11-03T12:00:00Z"
+        "sent_at" => "2026-11-03T12:00:00Z",
+        "edited" => false
       },
       overrides
     )
@@ -70,5 +71,79 @@ defmodule DevsnorteAdminBot.ModerationTest do
     assert {:error, %Ecto.Changeset{}} = Moderation.ingest(Map.delete(attrs(), "kind"))
     assert Repo.aggregate(Member, :count) == 0
     assert Repo.aggregate(Message, :count) == 0
+  end
+
+  describe "edits" do
+    defp edit(overrides \\ %{}) do
+      attrs(Map.merge(%{"edited" => true, "sent_at" => "2026-11-03T12:05:00Z"}, overrides))
+    end
+
+    defp set_status(id, status, extra \\ []) do
+      Message
+      |> Repo.get!(id)
+      |> Ecto.Changeset.change([status: status] ++ extra)
+      |> Repo.update!()
+    end
+
+    test "edit of an unknown id is ingested as a new message" do
+      assert {:ok, :new} = Moderation.ingest(edit())
+      assert [%Message{id: "3EB0A1", status: :pending}] = Repo.all(Message)
+      assert_enqueued(worker: ModerateWorker, args: %{message_id: "3EB0A1"})
+    end
+
+    test "edit of a classified message resets it and enqueues a new job" do
+      assert {:ok, :new} = Moderation.ingest(attrs())
+      set_status("3EB0A1", :ok, screen: %{"category" => "ok"}, verdict: %{"x" => 1})
+
+      assert {:ok, :edited} =
+               Moderation.ingest(edit(%{"text" => "aposte no tigrinho", "kind" => "image"}))
+
+      m = Repo.get!(Message, "3EB0A1")
+      assert m.status == :pending
+      assert m.text == "aposte no tigrinho"
+      assert m.kind == :image
+      assert m.screen == nil and m.verdict == nil
+      assert m.sent_at == ~U[2026-11-03 12:00:00Z]
+      assert [_, _] = all_enqueued(worker: ModerateWorker)
+    end
+
+    test "edit updates sender_is_admin, including to unknown" do
+      assert {:ok, :new} = Moderation.ingest(attrs())
+      assert {:ok, :edited} = Moderation.ingest(edit(%{"sender_is_admin" => nil}))
+      assert Repo.get!(Message, "3EB0A1").sender_is_admin == nil
+    end
+
+    test "edit of a violation only updates the text; no job, no second infringement" do
+      assert {:ok, :new} = Moderation.ingest(attrs())
+      m = set_status("3EB0A1", :violation)
+
+      Repo.insert!(%Infringement{
+        member_id: m.member_id,
+        message_id: m.id,
+        category: :bet,
+        reason: "x",
+        created_by: "bot"
+      })
+
+      assert {:ok, :edit_ignored} = Moderation.ingest(edit(%{"text" => "outro texto"}))
+      m = Repo.get!(Message, "3EB0A1")
+      assert m.status == :violation
+      assert m.text == "outro texto"
+      assert [_one] = all_enqueued(worker: ModerateWorker)
+      assert Repo.aggregate(Infringement, :count) == 1
+    end
+
+    test "non-edit redelivery of an existing id is still a duplicate" do
+      assert {:ok, :new} = Moderation.ingest(attrs())
+      assert {:ok, :duplicate} = Moderation.ingest(attrs(%{"text" => "changed"}))
+      assert Repo.get!(Message, "3EB0A1").text == "bom dia"
+      assert [_one] = all_enqueued(worker: ModerateWorker)
+    end
+
+    test "invalid edit returns a changeset and changes nothing" do
+      assert {:ok, :new} = Moderation.ingest(attrs())
+      assert {:error, %Ecto.Changeset{}} = Moderation.ingest(edit(%{"kind" => nil}))
+      assert Repo.get!(Message, "3EB0A1").kind == :text
+    end
   end
 end
