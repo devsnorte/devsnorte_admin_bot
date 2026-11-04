@@ -31,8 +31,11 @@ defmodule DevsnorteAdminBotWeb.AccessAuth do
 
   def call(conn, _opts) do
     case authenticate(conn) do
-      {:ok, email} ->
-        conn |> assign(:admin_email, email) |> put_session(:admin_email, email)
+      {:ok, email, exp} ->
+        conn
+        |> assign(:admin_email, email)
+        |> put_session(:admin_email, email)
+        |> put_session(:admin_exp, exp)
 
       :error ->
         conn
@@ -46,24 +49,42 @@ defmodule DevsnorteAdminBotWeb.AccessAuth do
   LiveView mount hook. The HTTP request already passed through `call/2`, which put the
   verified email in the signed session; the websocket mount reads it from there.
 
-  If it is missing we must not mount. LiveView refuses a bare `{:halt, socket}` (it raises
+  If it is missing (or, in `:cloudflare` mode, its token `exp` has passed) we must not mount. LiveView refuses a bare `{:halt, socket}` (it raises
   unless the socket redirects), so we redirect to "/", which re-enters the plug: in
   `:cloudflare` mode that either re-verifies the JWT or answers 403, and in `:disabled`
   mode it sets the session. A loop is only possible if the browser refuses cookies.
   """
-  def on_mount(:admin, _params, %{"admin_email" => email}, socket) when is_binary(email) do
-    {:cont, Phoenix.Component.assign(socket, :admin_email, email)}
+  def on_mount(:admin, _params, %{"admin_email" => email} = session, socket)
+      when is_binary(email) do
+    if session_fresh?(session) do
+      {:cont, Phoenix.Component.assign(socket, :admin_email, email)}
+    else
+      {:halt, Phoenix.LiveView.redirect(socket, to: "/")}
+    end
   end
 
   def on_mount(:admin, _params, _session, socket) do
     {:halt, Phoenix.LiveView.redirect(socket, to: "/")}
   end
 
+  # In :cloudflare mode the session only lives as long as the Access token it came from, so a
+  # long-lived websocket cannot outlast a revoked or expired Access session by a cookie's age.
+  # A missing exp (cookie from before this check) also redirects, which re-verifies the JWT.
+  defp session_fresh?(session) do
+    case Application.get_env(:devsnorte_admin_bot, :access, [])[:mode] do
+      :cloudflare ->
+        is_number(session["admin_exp"]) and session["admin_exp"] > System.system_time(:second)
+
+      _ ->
+        true
+    end
+  end
+
   defp authenticate(conn) do
     config = Application.get_env(:devsnorte_admin_bot, :access, [])
 
     case config[:mode] do
-      :disabled -> {:ok, @dev_email}
+      :disabled -> {:ok, @dev_email, nil}
       :cloudflare -> authenticate_cloudflare(conn, config)
       _ -> :error
     end
@@ -80,7 +101,7 @@ defmodule DevsnorteAdminBotWeb.AccessAuth do
          {:ok, claims} <- verify(jwk, token),
          :ok <- validate_claims(claims, aud, "https://" <> team_domain),
          email when is_binary(email) and email != "" <- claims["email"] do
-      {:ok, email}
+      {:ok, email, claims["exp"]}
     else
       _ -> :error
     end

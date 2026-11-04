@@ -76,6 +76,38 @@ defmodule DevsnorteAdminBotWeb.AccessAuthTest do
     assert_received :jwks_fetched
   end
 
+  test "the token exp is stored in the session", %{conn: conn, jwk: jwk} do
+    exp = System.system_time(:second) + 300
+    conn = request(conn, sign(jwk, claims(%{"exp" => exp})))
+    assert get_session(conn, :admin_exp) == exp
+  end
+
+  describe "on_mount(:admin)" do
+    defp mount(session), do: AccessAuth.on_mount(:admin, %{}, session, %Phoenix.LiveView.Socket{})
+    defp session(exp), do: %{"admin_email" => "a@b.c", "admin_exp" => exp}
+
+    test "cloudflare mode mounts while the token has not expired" do
+      assert {:cont, socket} = mount(session(System.system_time(:second) + 60))
+      assert socket.assigns.admin_email == "a@b.c"
+    end
+
+    test "cloudflare mode redirects to / once the token has expired" do
+      assert {:halt, socket} = mount(session(System.system_time(:second) - 1))
+      assert {:redirect, %{to: "/"}} = socket.redirected
+    end
+
+    test "cloudflare mode redirects to / when exp is missing (pre-upgrade cookie)" do
+      assert {:halt, _} = mount(%{"admin_email" => "a@b.c"})
+    end
+
+    test "disabled mode ignores exp" do
+      config = Application.get_env(:devsnorte_admin_bot, :access)
+      Application.put_env(:devsnorte_admin_bot, :access, Keyword.put(config, :mode, :disabled))
+
+      assert {:cont, _} = mount(%{"admin_email" => "dev@localhost"})
+    end
+  end
+
   test "aud may be a plain string", %{conn: conn, jwk: jwk} do
     assert conn |> request(sign(jwk, claims(%{"aud" => @aud}))) |> Map.fetch!(:status) == 200
   end
