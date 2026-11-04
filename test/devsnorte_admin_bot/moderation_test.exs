@@ -1,11 +1,6 @@
 defmodule DevsnorteAdminBot.ModerationTest do
   use DevsnorteAdminBot.DataCase, async: false
 
-  use Oban.Testing,
-    repo: DevsnorteAdminBot.Repo,
-    engine: Oban.Engines.Lite,
-    notifier: Oban.Notifiers.PG
-
   alias DevsnorteAdminBot.Moderation
   alias DevsnorteAdminBot.Moderation.{Member, Message, ModerateWorker}
   alias DevsnorteAdminBot.Repo
@@ -39,6 +34,20 @@ defmodule DevsnorteAdminBot.ModerationTest do
     assert {:ok, :duplicate} = Moderation.ingest(attrs())
     assert Repo.aggregate(Message, :count) == 1
     assert [_one] = all_enqueued(worker: ModerateWorker)
+  end
+
+  test "a null sender_phone keeps the stored phone; a new phone replaces it" do
+    assert {:ok, :new} = Moderation.ingest(attrs())
+
+    assert {:ok, :new} =
+             Moderation.ingest(attrs(%{"id" => "3EB0A2", "sender_phone" => nil}))
+
+    assert [%Member{phone: "5591999999999"}] = Repo.all(Member)
+
+    assert {:ok, :new} =
+             Moderation.ingest(attrs(%{"id" => "3EB0A3", "sender_phone" => "5591888888888"}))
+
+    assert [%Member{phone: "5591888888888"}] = Repo.all(Member)
   end
 
   test "second message from the same sender updates the name, keeps one member" do

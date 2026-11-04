@@ -1,11 +1,6 @@
 defmodule DevsnorteAdminBotWeb.BridgePlugTest do
   use DevsnorteAdminBotWeb.ConnCase, async: false
 
-  use Oban.Testing,
-    repo: DevsnorteAdminBot.Repo,
-    engine: Oban.Engines.Lite,
-    notifier: Oban.Notifiers.PG
-
   alias DevsnorteAdminBot.Moderation.{Member, Message, ModerateWorker}
   alias DevsnorteAdminBot.{Repo, Signature}
 

@@ -34,6 +34,7 @@ config :phoenix, :json_library, Jason
 # isolated peer, which is correct for a single-node SQLite deployment.
 config :devsnorte_admin_bot, Oban,
   engine: Oban.Engines.Lite,
+  notifier: Oban.Notifiers.PG,
   repo: DevsnorteAdminBot.Repo,
   queues: [moderation: 2, actions: 1]
 

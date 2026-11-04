@@ -3,6 +3,8 @@ defmodule DevsnorteAdminBot.Moderation do
   Moderation context. `ingest/1` is the entry point for messages delivered by the wa-bridge.
   """
 
+  import Ecto.Query, only: [from: 2]
+
   alias Ecto.Multi
   alias DevsnorteAdminBot.Moderation.{Member, Message, ModerateWorker}
   alias DevsnorteAdminBot.Repo
@@ -28,7 +30,7 @@ defmodule DevsnorteAdminBot.Moderation do
   def ingest(attrs) do
     Multi.new()
     |> Multi.insert(:member, member_changeset(attrs),
-      on_conflict: {:replace, [:name, :phone, :updated_at]},
+      on_conflict: member_upsert(),
       conflict_target: :jid,
       returning: true
     )
@@ -39,6 +41,20 @@ defmodule DevsnorteAdminBot.Moderation do
       {:ok, %{job: outcome}} -> {:ok, outcome}
       {:error, _step, %Ecto.Changeset{} = changeset, _changes} -> {:error, changeset}
     end
+  end
+
+  # Name follows the latest push name. WhatsApp often addresses senders by LID with no phone
+  # alternate, so a null incoming phone must never erase a known one. Status is never touched.
+  defp member_upsert do
+    from(m in Member,
+      update: [
+        set: [
+          name: fragment("excluded.name"),
+          phone: fragment("coalesce(excluded.phone, ?)", m.phone),
+          updated_at: fragment("excluded.updated_at")
+        ]
+      ]
+    )
   end
 
   defp member_changeset(attrs) do

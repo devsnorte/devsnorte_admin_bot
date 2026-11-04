@@ -19,6 +19,8 @@ defmodule DevsnorteAdminBotWeb.ConnCase do
 
   using do
     quote do
+      unquote(DevsnorteAdminBot.DataCase.oban_testing())
+
       # The default endpoint for testing
       @endpoint DevsnorteAdminBotWeb.Endpoint
 
