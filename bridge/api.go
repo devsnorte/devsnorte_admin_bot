@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync"
 	"time"
 
 	"go.mau.fi/whatsmeow"
@@ -50,6 +51,35 @@ type apiServer struct {
 	acts   actions
 	health func() (connected, loggedIn bool)
 	now    func() time.Time
+	// replays must be non-nil.
+	replays *replayCache
+}
+
+// replayCache remembers signatures that already passed verification so a
+// captured request cannot be re-sent inside the timestamp window.
+type replayCache struct {
+	mu   sync.Mutex
+	sigs map[string]time.Time // signature -> expiry
+}
+
+func newReplayCache() *replayCache { return &replayCache{sigs: map[string]time.Time{}} }
+
+// seen records sig and reports whether it was already present (unexpired).
+// An accepted timestamp can be up to maxClockSkew in the future and stays valid
+// for maxClockSkew after that, so entries live 2*maxClockSkew.
+func (c *replayCache) seen(sig string, now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, exp := range c.sigs {
+		if !exp.After(now) {
+			delete(c.sigs, k)
+		}
+	}
+	if _, dup := c.sigs[sig]; dup {
+		return true
+	}
+	c.sigs[sig] = now.Add(2 * maxClockSkew)
+	return false
 }
 
 func (s *apiServer) routes() http.Handler {
@@ -87,7 +117,7 @@ func (s *apiServer) handleDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid sender_jid or message_id"})
 		return
 	}
-	s.run(w, r, func(ctx context.Context) error { return s.acts.Delete(ctx, group, sender, req.MessageID) })
+	s.run(w, r, func(ctx context.Context) error { return s.acts.Delete(ctx, group, sender.ToNonAD(), req.MessageID) })
 }
 
 func (s *apiServer) handleRemove(w http.ResponseWriter, r *http.Request) {
@@ -107,7 +137,7 @@ func (s *apiServer) handleRemove(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid jid"})
 		return
 	}
-	s.run(w, r, func(ctx context.Context) error { return s.acts.Remove(ctx, group, jid) })
+	s.run(w, r, func(ctx context.Context) error { return s.acts.Remove(ctx, group, jid.ToNonAD()) })
 }
 
 // readSigned enforces POST, size limit, HMAC and JSON decoding. It writes the
@@ -129,6 +159,10 @@ func (s *apiServer) readSigned(w http.ResponseWriter, r *http.Request, dst any) 
 	}
 	if err := verify(s.secret, r.Header.Get(headerTimestamp), r.Header.Get(headerSignature), body, s.now()); err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
+		return false
+	}
+	if s.replays.seen(r.Header.Get(headerSignature), s.now()) {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "replayed request"})
 		return false
 	}
 	if err := json.Unmarshal(body, dst); err != nil {

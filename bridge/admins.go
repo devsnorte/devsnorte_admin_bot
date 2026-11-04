@@ -9,7 +9,10 @@ import (
 	"go.mau.fi/whatsmeow/types"
 )
 
-const adminTTL = 10 * time.Minute
+const (
+	adminTTL          = 10 * time.Minute
+	adminFetchTimeout = 10 * time.Second
+)
 
 type adminEntry struct {
 	ids     map[string]bool
@@ -35,29 +38,39 @@ func (c *adminCache) invalidate(group types.JID) {
 }
 
 // isAdmin reports whether any of the given identities is an admin of group.
-// ponytail: mutex held across the network fetch; fine for a few watched groups.
-func (c *adminCache) isAdmin(ctx context.Context, group types.JID, ids ...types.JID) bool {
+// It returns nil (unknown) when the admin list could not be fetched and there
+// is no cached entry at all; a stale entry is served if the refresh fails.
+// The network fetch happens outside the lock; concurrent misses may fetch twice.
+func (c *adminCache) isAdmin(ctx context.Context, group types.JID, ids ...types.JID) *bool {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	e, ok := c.m[group]
+	c.mu.Unlock()
+
 	if !ok || c.now().Sub(e.fetched) > adminTTL {
-		info, err := c.fetch(ctx, group)
+		fctx, cancel := context.WithTimeout(ctx, adminFetchTimeout)
+		info, err := c.fetch(fctx, group)
+		cancel()
 		if err != nil {
 			log.Printf("admin cache: refresh %s failed: %v", group, err)
 		} else {
 			e = adminEntry{ids: adminSet(info), fetched: c.now()}
+			ok = true
+			c.mu.Lock()
 			c.m[group] = e
+			c.mu.Unlock()
 		}
 	}
+	if !ok {
+		return nil
+	}
+	res := false
 	for _, id := range ids {
-		if id.IsEmpty() {
-			continue
-		}
-		if e.ids[id.ToNonAD().String()] {
-			return true
+		if !id.IsEmpty() && e.ids[id.ToNonAD().String()] {
+			res = true
+			break
 		}
 	}
-	return false
+	return &res
 }
 
 func adminSet(info *types.GroupInfo) map[string]bool {

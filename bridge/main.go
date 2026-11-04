@@ -197,7 +197,10 @@ func runServe(ctx context.Context) error {
 		watch:  watch,
 		fwd:    newForwarder(phoenixURL, secret),
 		admins: newAdminCache(client.GetGroupInfo),
-		ctx:    ctx,
+		pnForLID: func(ctx context.Context, lid types.JID) (types.JID, error) {
+			return client.Store.LIDs.GetPNForLID(ctx, lid)
+		},
+		ctx: ctx,
 	}
 	client.AddEventHandler(b.handleEvent)
 	if err := client.Connect(); err != nil {
@@ -210,6 +213,8 @@ func runServe(ctx context.Context) error {
 		acts:   waActions{client},
 		health: func() (bool, bool) { return client.IsConnected(), client.IsLoggedIn() },
 		now:    time.Now,
+
+		replays: newReplayCache(),
 	}
 	srv := &http.Server{
 		Addr:              envOr("LISTEN_ADDR", ":8090"),
@@ -239,7 +244,9 @@ type bridge struct {
 	watch  map[types.JID]bool
 	fwd    *forwarder
 	admins *adminCache
-	ctx    context.Context // cancelled on shutdown; aborts forward retries
+	// pnForLID resolves a LID to a phone-number JID from the local store.
+	pnForLID func(context.Context, types.JID) (types.JID, error)
+	ctx      context.Context // cancelled on shutdown; aborts forward retries
 }
 
 func (b *bridge) handleEvent(evt any) {
@@ -258,24 +265,15 @@ func (b *bridge) handleEvent(evt any) {
 }
 
 func (b *bridge) handleMessage(e *events.Message) {
-	// Edits are ignored: known v1 gap, an edited message is not re-moderated.
-	if !e.Info.IsGroup || !b.watch[e.Info.Chat] || e.Info.IsFromMe || e.IsEdit {
+	if !e.Info.IsGroup || !b.watch[e.Info.Chat] || e.Info.IsFromMe {
 		return
 	}
 	// Never block the whatsmeow event loop.
 	// ponytail: one goroutine per message, unbounded; add a worker pool if volume demands.
 	go func() {
-		kind, text := extract(e.Message)
-		msg := inboundMessage{
-			ID:            e.Info.ID,
-			GroupJID:      e.Info.Chat.String(),
-			SenderJID:     e.Info.Sender.String(),
-			SenderPhone:   senderPhone(e.Info.Sender, e.Info.SenderAlt),
-			SenderName:    e.Info.PushName,
-			SenderIsAdmin: b.admins.isAdmin(b.ctx, e.Info.Chat, e.Info.Sender, e.Info.SenderAlt),
-			Kind:          kind,
-			Text:          text,
-			SentAt:        e.Info.Timestamp.UTC().Format(time.RFC3339),
+		msg, ok := b.build(b.ctx, e)
+		if !ok {
+			return
 		}
 		body, err := json.Marshal(msg)
 		if err != nil {
@@ -284,4 +282,36 @@ func (b *bridge) handleMessage(e *events.Message) {
 		}
 		b.fwd.send(b.ctx, msg.ID, body)
 	}()
+}
+
+// build turns a whatsmeow message event into the Phoenix payload. ok is false
+// when the event carries nothing to moderate. For edits, the payload carries
+// the edited content under the ORIGINAL message id (the edit's protocol
+// message key), with Edited set.
+func (b *bridge) build(ctx context.Context, e *events.Message) (msg inboundMessage, ok bool) {
+	id, content := e.Info.ID, e.Message
+	if e.IsEdit {
+		pm := e.Message.GetProtocolMessage()
+		id, content = pm.GetKey().GetID(), pm.GetEditedMessage()
+		if id == "" || content == nil {
+			log.Printf("edit %s: original id or edited content missing, not forwarded", e.Info.ID)
+			return msg, false
+		}
+	}
+	kind, text, ok := extract(content)
+	if !ok {
+		return msg, false
+	}
+	return inboundMessage{
+		ID:            id,
+		GroupJID:      e.Info.Chat.String(),
+		SenderJID:     e.Info.Sender.ToNonAD().String(),
+		SenderPhone:   resolvePhone(ctx, e.Info.Sender, e.Info.SenderAlt, b.pnForLID),
+		SenderName:    e.Info.PushName,
+		SenderIsAdmin: b.admins.isAdmin(ctx, e.Info.Chat, e.Info.Sender, e.Info.SenderAlt),
+		Kind:          kind,
+		Text:          text,
+		SentAt:        e.Info.Timestamp.UTC().Format(time.RFC3339),
+		Edited:        e.IsEdit,
+	}, true
 }

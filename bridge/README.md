@@ -29,17 +29,26 @@ Signature: `hex(HMAC-SHA256(secret, "<unix_ts_seconds>.<raw_body>"))`, lowercase
 ```json
 {"id":"3EB0A1...","group_jid":"120363...@g.us","sender_jid":"123456@lid",
  "sender_phone":"5591999999999","sender_name":"Fulano","sender_is_admin":false,
- "kind":"text","text":"bom dia","sent_at":"2026-11-03T12:00:00Z"}
+ "kind":"text","text":"bom dia","sent_at":"2026-11-03T12:00:00Z","edited":false}
 ```
 
-`kind` is `text|image|sticker|other`; `sender_phone` and `text` are JSON `null` when unknown/empty (image captions count as text). Non-2xx and transport errors are retried with backoff 1s doubling to 60s, max 10 attempts, then logged as `LOST`. 401/413/422 are permanent and dropped. Edited messages are ignored (known v1 gap).
+- `kind` is `text|image|sticker|other`. `other` is only used for video/document messages that have a caption (the caption is `text`).
+- **Content-only forwarding:** only conversation, extended text, image, sticker and captioned video/document are forwarded. Everything else (sender-key-distribution-only parts, protocol messages, reactions, poll updates, audio, ...) is dropped. WhatsApp delivers the key-distribution part and the content part of one message id as two separate events; forwarding the first would shadow the second in Phoenix.
+- `sender_jid` is normalised (no device part). `sender_phone` is `null` when it cannot be derived (alternate address, then the LID->phone store lookup).
+- `sender_is_admin` is `true`/`false`, or **`null` (unknown)** when the group admin list could not be fetched and nothing is cached. Phoenix should treat `null` as "needs human review", not as "not admin".
+- `edited` is always present. An edit is forwarded with the edited content under the **original** message id and `edited: true`; Phoenix should re-moderate it. Edits whose original id cannot be found are logged and not forwarded.
+- Non-2xx and transport errors are retried with backoff 1s doubling to 60s, max 10 attempts, then logged as `LOST`. Every 4xx except 408 and 429 is permanent and dropped.
 
 **Phoenix -> Bridge** (signed the same way, 64KB body limit):
 
 - `POST /actions/delete` `{"group_jid","sender_jid","message_id"}`
 - `POST /actions/remove` `{"group_jid","jid"}`
 
-Responses: 200 `{"ok":true}`, 400 unwatched group or bad JID, 401 bad signature, 405 wrong method, 413 too big, 502 WhatsApp call failed.
+Responses: 200 `{"ok":true}`, 400 unwatched group or bad JID, 401 bad signature or replayed signature, 405 wrong method, 413 too big, 502 WhatsApp call failed. A signature can be used once within the timestamp window (in-memory, lost on restart). JIDs are normalised (device part stripped) before use.
+
+**Delete is best-effort:** WhatsApp acknowledges a revoke even when the key matches nothing, so a 200 does not prove the message disappeared. Phoenix must pass back exactly the `sender_jid` it received from the bridge, otherwise the revoke silently matches nothing.
+
+**Network exposure:** the API (`:8090`) must only be reachable on the internal Docker network. Do not publish the port; the replay protection and HMAC are not a substitute for network isolation.
 
 `GET /health` (unauthenticated) returns `{"connected":bool,"logged_in":bool}`. `logged_in:false` after a `LoggedOut` event means re-run `link`.
 

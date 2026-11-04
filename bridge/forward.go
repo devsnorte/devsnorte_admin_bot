@@ -24,10 +24,11 @@ type inboundMessage struct {
 	SenderJID     string  `json:"sender_jid"`
 	SenderPhone   *string `json:"sender_phone"`
 	SenderName    string  `json:"sender_name"`
-	SenderIsAdmin bool    `json:"sender_is_admin"`
+	SenderIsAdmin *bool   `json:"sender_is_admin"` // nil = unknown
 	Kind          string  `json:"kind"`
 	Text          *string `json:"text"`
 	SentAt        string  `json:"sent_at"`
+	Edited        bool    `json:"edited"`
 }
 
 type forwarder struct {
@@ -59,7 +60,7 @@ func (f *forwarder) send(ctx context.Context, id string, body []byte) {
 		switch {
 		case err == nil && status/100 == 2:
 			return
-		case err == nil && (status == 401 || status == 413 || status == 422):
+		case err == nil && status >= 400 && status < 500 && status != 408 && status != 429:
 			log.Printf("forward %s: permanent failure status %d, dropping", id, status)
 			return
 		}
