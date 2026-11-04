@@ -739,7 +739,7 @@ The bridge review (verified against the whatsmeow source) changed the contract; 
 - `moderation` queue concurrency is 1 (strike-count race).
 - The bridge needs Go ≥ 1.26 (whatsmeow's go.mod).
 
-Task 13 additions: a "Tentar novamente" button for `failed` actions (re-sets `pending` and re-enqueues `ActionWorker`); show `review_reason` in the review queue; show an "editada" badge when a message was re-moderated after an edit is not needed (no column) — skip.
+Task 13 additions: a "Tentar novamente" button for `failed` actions (re-sets `pending` and re-enqueues `ActionWorker`); show `review_reason` in the review queue.
 
 ## Later (not v1)
 
