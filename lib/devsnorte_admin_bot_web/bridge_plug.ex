@@ -10,7 +10,8 @@ defmodule DevsnorteAdminBotWeb.BridgePlug do
 
   alias DevsnorteAdminBot.{Moderation, Signature}
 
-  @max_body_bytes 1_000_000
+  # A 5 MiB image is ~6.7 MB as base64, plus the JSON around it.
+  @max_body_bytes 8_000_000
 
   @impl Plug
   def init(opts), do: opts

@@ -1,6 +1,8 @@
 defmodule DevsnorteAdminBot.Moderation.ModerateWorker do
   @moduledoc """
   Classifies one message: Jev screens, Claude judges only what Jev flags, `Policy` decides.
+  A message with images (an image, sticker, or frames of an animated one) skips Jev, which has
+  no image support yet, and goes straight to the judge; its `screen` stays nil.
   A Jev/Claude failure never punishes and never marks the message ok: it retries, and only
   on the final attempt marks the message `:error`. The same holds for a raised exception: on
   the final attempt the message is marked `:error` before the exception is re-raised, so it is
@@ -20,10 +22,10 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorker do
   defp process(%Message{status: status}, _job) when status != :pending, do: :ok
 
   defp process(message, job) do
-    if message.sender_is_admin == true or blank?(message.text) do
+    if message.sender_is_admin == true do
       finish(message, :skipped)
     else
-      classify(message, job)
+      route(message, Moderation.list_media(message.id), job)
     end
   rescue
     exception ->
@@ -31,6 +33,19 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorker do
       # meanwhile (with its own fresh job) is not clobbered.
       if job.attempt >= job.max_attempts, do: Moderation.finish(message, :error)
       reraise exception, __STACKTRACE__
+  end
+
+  defp route(message, [], job) do
+    if blank?(message.text), do: finish(message, :skipped), else: classify(message, job)
+  end
+
+  defp route(message, images, job) do
+    with {:ok, verdict} <- Judge.judge(message.text, images),
+         {:ok, _result} <- Moderation.apply_verdict(message, nil, verdict, "bot") do
+      :ok
+    else
+      {:error, reason} -> fail(message, job, reason)
+    end
   end
 
   defp classify(message, job) do

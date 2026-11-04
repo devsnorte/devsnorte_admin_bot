@@ -8,6 +8,12 @@ defmodule DevsnorteAdminBot.Moderation.Policy do
 
   @spec decide(map(), non_neg_integer()) :: outcome()
   def decide(%{"violation" => false}, _active_strikes), do: :none
+  # Selling/advertising always needs a human. Once an admin confirms (`confirm_review/2` stamps
+  # "confirmed_by"), the verdict falls through to the strike clauses like any other category.
+  def decide(%{"category" => "sales"} = verdict, _active_strikes)
+      when not is_map_key(verdict, "confirmed_by"),
+      do: :review
+
   def decide(%{"confidence" => c}, _active_strikes) when c != "high", do: :review
   def decide(%{"category" => "none"}, _active_strikes), do: :review
   def decide(%{"category" => "bet"}, _active_strikes), do: :ban

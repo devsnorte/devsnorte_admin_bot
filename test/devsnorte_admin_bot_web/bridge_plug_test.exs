@@ -1,6 +1,7 @@
 defmodule DevsnorteAdminBotWeb.BridgePlugTest do
   use DevsnorteAdminBotWeb.ConnCase, async: false
 
+  alias DevsnorteAdminBot.Moderation
   alias DevsnorteAdminBot.Moderation.{Member, Message, ModerateWorker}
   alias DevsnorteAdminBot.{Repo, Signature}
 
@@ -93,7 +94,47 @@ defmodule DevsnorteAdminBotWeb.BridgePlugTest do
   end
 
   test "oversized body is a 413", %{conn: conn} do
-    body = Jason.encode!(payload(%{"text" => String.duplicate("a", 1_100_000)}))
+    body = Jason.encode!(payload(%{"text" => String.duplicate("a", 8_100_000)}))
     assert deliver(conn, body).status == 413
+  end
+
+  describe "media" do
+    alias DevsnorteAdminBot.Moderation.MessageMedia
+
+    defp media_item(raw), do: %{"mime" => "image/jpeg", "data" => Base.encode64(raw)}
+
+    test "a 5 MiB image (~6.7 MB of base64) is accepted and stored", %{conn: conn} do
+      raw = :binary.copy("a", 5 * 1024 * 1024)
+
+      body =
+        Jason.encode!(payload(%{"kind" => "image", "text" => nil, "media" => [media_item(raw)]}))
+
+      assert byte_size(body) > 6_000_000
+
+      assert deliver(conn, body).status == 200
+      assert [%{data: ^raw}] = Moderation.list_media("3EB0A1")
+    end
+
+    test "animated frames are stored in order", %{conn: conn} do
+      body =
+        Jason.encode!(
+          payload(%{"kind" => "sticker", "media" => [media_item("a"), media_item("b")]})
+        )
+
+      assert deliver(conn, body).status == 200
+      assert [%{data: "a"}, %{data: "b"}] = Moderation.list_media("3EB0A1")
+    end
+
+    test "invalid base64 is a 422 and stores nothing", %{conn: conn} do
+      bad = [%{"mime" => "image/jpeg", "data" => "%%%"}]
+      assert deliver(conn, Jason.encode!(payload(%{"media" => bad}))).status == 422
+      assert Repo.aggregate(Message, :count) == 0
+      assert Repo.aggregate(MessageMedia, :count) == 0
+    end
+
+    test "an unsupported mime is a 422", %{conn: conn} do
+      bad = [%{"mime" => "application/pdf", "data" => Base.encode64("x")}]
+      assert deliver(conn, Jason.encode!(payload(%{"media" => bad}))).status == 422
+    end
   end
 end

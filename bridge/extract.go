@@ -30,6 +30,9 @@ func extract(m *waE2E.Message) (kind string, text *string, ok bool) {
 		return "image", nonEmpty(m.GetImageMessage().GetCaption()), true
 	case m.GetStickerMessage() != nil:
 		return "sticker", nil, true
+	case m.GetVideoMessage().GetGifPlayback():
+		// A WhatsApp "GIF" is a looping mp4; its frames are moderated like an animated sticker.
+		return "other", nonEmpty(m.GetVideoMessage().GetCaption()), true
 	case m.GetVideoMessage().GetCaption() != "":
 		return "other", nonEmpty(m.GetVideoMessage().GetCaption()), true
 	case m.GetDocumentMessage().GetCaption() != "":

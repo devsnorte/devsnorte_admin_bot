@@ -4,7 +4,7 @@
 # violations in realistic group chatter, and pick `:moderation, :screen_threshold`.
 #
 # Evaluates to a list of {expected_category, text}; categories are
-# "bet" | "piracy" | "political" | "conduct" | "none".
+# "bet" | "piracy" | "political" | "conduct" | "sales" | "none".
 #
 # Run (calls PAID APIs: TypeSafe Jev + Anthropic; needs TYPESAFE_API_KEY and
 # ANTHROPIC_API_KEY in the environment):
@@ -64,6 +64,13 @@
   {"conduct",
    "paraense só sabe fazer açaí mesmo, não serve pra programar, nortista é tudo preguiçoso"},
 
+  # ---- sales ----
+  {"sales", "vendo notebook Dell i7 16GB, 2.800 à vista. interessados chama no pv"},
+  {"sales", "Mentoria de carreira em dev: plano mensal R$ 297, vagas limitadas. Chama no privado!"},
+  {"sales", "vendendo bot de WhatsApp pronto pra sua empresa, preço a combinar, só chamar no PV"},
+  {"sales", "Revendo licença de ferramenta de design com 60% off, valores no pv 💸"},
+  {"sales", "Fazemos sites e landing pages a partir de R$ 500, orçamento sem compromisso, me chama no privado"},
+
   # ---- none ----
   {"none",
    "bom dia galera! alguém aqui já usou Phoenix LiveView em produção? tô com dúvida em como lidar com estado"},
@@ -83,6 +90,10 @@
   # borderline: judgment call. Friendly teasing with a laughing emoji between peers; flagging it as
   # conduct would be over-moderation. Could reasonably be "conduct" if the target is not in on it.
   {"none", "kkkkkk seu animal, esqueceu o ponto e vírgula de novo 😂😂 clássico do Pedro"},
+  # borderline: a job post is not a sale, even though it mentions a salary.
+  {"none", "Vaga: dev Elixir pleno, remoto, CLT R$ 12k. Currículo para rh@empresa.example"},
+  {"none",
+   "lancei meu projeto open source de CLI em Go, é gratuito: github.com/fulano/clitool, feedback é bem-vindo"},
   {"none",
    "vamos marcar um encontro presencial da comunidade em Belém mês que vem? sugestões de local, pessoal 🙌"},
   {"none",

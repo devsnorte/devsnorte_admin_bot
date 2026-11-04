@@ -11,6 +11,7 @@ Transport-only sidecar between a WhatsApp group and the Phoenix moderation app. 
 | `PHOENIX_URL` | serve | | Base URL of Phoenix, e.g. `http://phoenix:4000` |
 | `BRIDGE_SECRET` | serve | | Shared HMAC secret (both directions), non-empty |
 | `WATCH_GROUPS` | serve | | Comma-separated group JIDs (`120363...@g.us`) |
+| `FFMPEG_PATH` | serve | `ffmpeg` | ffmpeg used to slice animated GIFs and WhatsApp GIFs (mp4) into up to 3 JPEG frames; without it those are forwarded without media. Animated WebP stickers do not need ffmpeg: they are decoded and composited in pure Go (`webpanim.go`; canvas ≤4096x4096, ≤300 frames) |
 | `LISTEN_ADDR` | no | `:8090` | Action API listen address |
 | `DB_PATH` | no | `/data/wa.db` | whatsmeow SQLite session store (keep on a volume) |
 

@@ -11,6 +11,13 @@ defmodule DevsnorteAdminBotWeb.Router do
     plug DevsnorteAdminBotWeb.AccessAuth
   end
 
+  # Image blobs for the dashboard. Not the :browser pipeline: <img> requests send
+  # `Accept: image/*`, which `accepts ["html"]` would reject. Same AccessAuth gate.
+  pipeline :admin_media do
+    plug :fetch_session
+    plug DevsnorteAdminBotWeb.AccessAuth
+  end
+
   pipeline :api do
     plug :accepts, ["json"]
   end
@@ -25,6 +32,12 @@ defmodule DevsnorteAdminBotWeb.Router do
       live "/review", ReviewLive
       live "/activity", ActivityLive
     end
+  end
+
+  scope "/", DevsnorteAdminBotWeb do
+    pipe_through :admin_media
+
+    get "/media/:message_id/:position", MediaController, :show
   end
 
   scope "/api", DevsnorteAdminBotWeb do

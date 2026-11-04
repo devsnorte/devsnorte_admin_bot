@@ -158,6 +158,17 @@ defmodule DevsnorteAdminBotWeb.DashboardLiveTest do
     end
   end
 
+  describe "MemberLive media" do
+    test "shows thumbnails in recent messages and infringements", %{conn: conn} do
+      m = member()
+      msg = m |> message(%{text: nil}) |> media()
+      infringement(m, %{message_id: msg.id})
+
+      html = conn |> open("/members/#{m.id}") |> render()
+      assert length(String.split(html, ~s(src="/media/#{msg.id}/0"))) == 3
+    end
+  end
+
   describe "ReviewLive" do
     test "renders the item with category, confidence, reason and plain-Portuguese review reason",
          %{conn: conn} do
@@ -173,6 +184,28 @@ defmodule DevsnorteAdminBotWeb.DashboardLiveTest do
       assert html =~ "status de admin desconhecido"
       assert html =~ "Confirmar"
       assert html =~ "Descartar"
+    end
+
+    test "shows every image of the message as a lazy thumbnail", %{conn: conn} do
+      msg =
+        member()
+        |> review_message(%{text: nil})
+        |> media([{"image/jpeg", "a"}, {"image/jpeg", "b"}])
+
+      html = conn |> open("/review") |> render()
+
+      for position <- [0, 1] do
+        assert html =~ ~s(src="/media/#{msg.id}/#{position}")
+      end
+
+      assert html =~ ~s(loading="lazy")
+      assert html =~ "max-width: 240px"
+      assert html =~ "alt="
+    end
+
+    test "a message without images renders no img", %{conn: conn} do
+      review_message(member())
+      refute conn |> open("/review") |> render() =~ "<img"
     end
 
     test "confirm punishes (even with unknown admin) as the admin", %{conn: conn} do

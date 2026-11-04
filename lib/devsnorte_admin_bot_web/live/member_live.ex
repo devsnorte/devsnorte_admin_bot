@@ -80,7 +80,10 @@ defmodule DevsnorteAdminBotWeb.MemberLive do
               <td>{format_time(i.inserted_at)}</td>
               <td>{category_label(i.category)}</td>
               <td>{i.reason}</td>
-              <td>{i.message && i.message.text}</td>
+              <td>
+                {i.message && i.message.text}
+                <.message_media :if={i.message} message={i.message} />
+              </td>
               <td>{i.created_by}</td>
               <td>
                 <span :if={i.voided_at} class="badge badge-muted">anulado por {i.voided_by}</span>
@@ -113,7 +116,10 @@ defmodule DevsnorteAdminBotWeb.MemberLive do
           <tbody>
             <tr :for={m <- @member.messages}>
               <td>{format_time(m.sent_at)}</td>
-              <td>{m.text}</td>
+              <td>
+                {m.text}
+                <.message_media message={m} />
+              </td>
               <td><.status_badge status={m.status} /></td>
             </tr>
           </tbody>

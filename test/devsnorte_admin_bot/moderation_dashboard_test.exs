@@ -31,6 +31,31 @@ defmodule DevsnorteAdminBot.ModerationDashboardTest do
     end
   end
 
+  describe "media" do
+    test "dashboard queries preload mime and position, never the blob" do
+      m = member()
+      msg = m |> review_message() |> media([{"image/jpeg", "a"}, {"image/jpeg", "b"}])
+
+      assert [%{media: [first, second]}] = Moderation.list_review()
+      assert {first.position, second.position} == {0, 1}
+      assert first.mime == "image/jpeg"
+      assert is_nil(first.data)
+
+      assert %{messages: [%{media: [%{data: nil}, %{data: nil}]}]} = Moderation.get_member!(m.id)
+      assert msg.id
+    end
+
+    test "get_media/2 and list_media/1 return the blobs in order" do
+      msg = member() |> message() |> media([{"image/jpeg", "a"}, {"image/png", "b"}])
+
+      assert {"image/png", "b"} = Moderation.get_media(msg.id, 1)
+      assert is_nil(Moderation.get_media(msg.id, 2))
+
+      assert [%{mime: "image/jpeg", data: "a"}, %{mime: "image/png", data: "b"}] =
+               Moderation.list_media(msg.id)
+    end
+  end
+
   describe "get_member!/1" do
     test "returns infringements, messages and actions newest first, messages capped at 50" do
       m = member()
@@ -147,6 +172,26 @@ defmodule DevsnorteAdminBot.ModerationDashboardTest do
       assert id == msg.id
       assert [%{kind: :delete_message, created_by: "admin@x"}] = Repo.all(Action)
       assert_enqueued(worker: ActionWorker)
+    end
+
+    test "a sales review is confirmed into a strike, not sent back to review" do
+      verdict = %{
+        "violation" => true,
+        "category" => "sales",
+        "confidence" => "medium",
+        "reason_pt" => "Vende curso"
+      }
+
+      msg = review_message(member(), %{verdict: verdict, sender_is_admin: false})
+
+      assert {:ok, :strike} = Moderation.confirm_review(msg.id, "admin@x")
+      assert %{status: :violation} = Repo.get!(Message, msg.id)
+
+      assert [%{category: :sales, created_by: "admin@x", message_id: id}] =
+               Repo.all(Infringement)
+
+      assert id == msg.id
+      assert [%{kind: :delete_message}] = Repo.all(Action)
     end
 
     test "a low-confidence review is forced to high" do

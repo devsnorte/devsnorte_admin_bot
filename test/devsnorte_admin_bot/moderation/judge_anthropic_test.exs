@@ -88,6 +88,40 @@ defmodule DevsnorteAdminBot.Moderation.JudgeAnthropicTest do
     assert system =~ "‹"
   end
 
+  test "images are sent as base64 image blocks before the text" do
+    test_pid = self()
+
+    stub(fn conn ->
+      {:ok, raw, conn} = Plug.Conn.read_body(conn)
+      send(test_pid, {:body, Jason.decode!(raw)})
+      reply([text_block(@verdict)]).(conn)
+    end)
+
+    images = [%{mime: "image/jpeg", data: "abc"}, %{mime: "image/png", data: "xyz"}]
+    assert {:ok, _} = Judge.judge("", images)
+    assert_receive {:body, %{"messages" => [%{"role" => "user", "content" => content}]}}
+
+    assert content == [
+             %{
+               "type" => "image",
+               "source" => %{
+                 "type" => "base64",
+                 "media_type" => "image/jpeg",
+                 "data" => Base.encode64("abc")
+               }
+             },
+             %{
+               "type" => "image",
+               "source" => %{
+                 "type" => "base64",
+                 "media_type" => "image/png",
+                 "data" => Base.encode64("xyz")
+               }
+             },
+             %{"type" => "text", "text" => "<mensagem>\n(a mensagem não tem texto)\n</mensagem>"}
+           ]
+  end
+
   test "sends the documented request" do
     test_pid = self()
 

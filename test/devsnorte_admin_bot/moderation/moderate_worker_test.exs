@@ -5,8 +5,8 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
   alias DevsnorteAdminBot.Moderation.{Action, ActionWorker, Infringement, Judge, Member}
   alias DevsnorteAdminBot.Moderation.{Message, ModerateWorker}
 
-  @low [bet: 0.01, piracy: 0.02, political: 0.01, conduct: 0.0]
-  @flagged [category: :bet, bet: 0.9, piracy: 0.02, political: 0.01, conduct: 0.0]
+  @low [bet: 0.01, piracy: 0.02, political: 0.01, conduct: 0.0, sales: 0.0]
+  @flagged [category: :bet, bet: 0.9, piracy: 0.02, political: 0.01, conduct: 0.0, sales: 0.0]
 
   defp ingest(overrides \\ %{}) do
     attrs =
@@ -157,7 +157,16 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
 
     test "medium-confidence political goes to review with no infringement or action" do
       id = ingest()
-      stub_jev(category: :political, political: 0.8, bet: 0.0, piracy: 0.0, conduct: 0.0)
+
+      stub_jev(
+        category: :political,
+        political: 0.8,
+        bet: 0.0,
+        piracy: 0.0,
+        conduct: 0.0,
+        sales: 0.0
+      )
+
       stub_claude(verdict(%{"category" => "political", "confidence" => "medium"}))
 
       assert :ok = run(id)
@@ -201,6 +210,80 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
       stub_jev_flunk()
       assert :ok = run(id)
       assert message(id).status == :skipped
+    end
+  end
+
+  describe "images" do
+    defp ingest_with_media(items, overrides \\ %{}) do
+      media = Enum.map(items, &%{"mime" => "image/jpeg", "data" => Base.encode64(&1)})
+      ingest(Map.merge(%{"kind" => "image", "text" => nil, "media" => media}, overrides))
+    end
+
+    # The judge sees every frame; the message text is blank.
+    defp capture_judge(verdict) do
+      test_pid = self()
+
+      Req.Test.stub(Judge, fn conn ->
+        {:ok, raw, conn} = Plug.Conn.read_body(conn)
+        send(test_pid, {:judge_body, Jason.decode!(raw)})
+        Req.Test.json(conn, claude_reply(verdict))
+      end)
+    end
+
+    test "an image-only message skips Jev and goes to the judge; screen stays nil" do
+      id = ingest_with_media(["f1", "f2"])
+      stub_jev_flunk()
+      capture_judge(verdict(%{"category" => "sales", "reason_pt" => "Vende no pv"}))
+
+      assert :ok = run(id)
+
+      assert_receive {:judge_body, %{"input" => [%{"content" => [text, _, _]}]}}
+      assert text["text"] =~ "(a mensagem não tem texto)"
+
+      m = message(id)
+      assert m.status == :review
+      assert is_nil(m.screen)
+      assert m.verdict["category"] == "sales"
+      assert Repo.all(Infringement) == []
+    end
+
+    test "a clean image is ok" do
+      id = ingest_with_media(["f1"], %{"kind" => "sticker"})
+      stub_jev_flunk()
+      stub_claude(verdict(%{"violation" => false, "category" => "none"}))
+
+      assert :ok = run(id)
+      assert message(id).status == :ok
+    end
+
+    test "a high-confidence bet image is punished like text" do
+      id = ingest_with_media(["f1"], %{"text" => "olha isso"})
+      stub_jev_flunk()
+      stub_claude(verdict())
+
+      assert :ok = run(id)
+      assert message(id).status == :violation
+      assert [%Infringement{category: :bet}] = Repo.all(Infringement)
+    end
+
+    test "an admin's image is still skipped" do
+      id = ingest_with_media(["f1"], %{"sender_is_admin" => true})
+      stub_claude_flunk()
+      assert :ok = run(id)
+      assert message(id).status == :skipped
+    end
+
+    test "a judge failure retries and never punishes" do
+      id = ingest_with_media(["f1"])
+
+      Req.Test.stub(Judge, fn conn ->
+        conn |> Plug.Conn.put_status(529) |> Req.Test.json(%{"error" => "overloaded"})
+      end)
+
+      assert {:error, _} = run(id)
+      assert message(id).status == :pending
+      assert :ok = run(id, attempt: 10)
+      assert message(id).status == :error
     end
   end
 
@@ -462,7 +545,7 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
   end
 
   defp conduct_flow(id) do
-    stub_jev(category: :conduct, conduct: 0.9, bet: 0.0, piracy: 0.0, political: 0.0)
+    stub_jev(category: :conduct, conduct: 0.9, bet: 0.0, piracy: 0.0, political: 0.0, sales: 0.0)
     stub_claude(verdict(%{"category" => "conduct"}))
     run(id)
   end

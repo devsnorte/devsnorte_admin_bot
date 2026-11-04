@@ -15,6 +15,8 @@ defmodule DevsnorteAdminBot.Moderation.Screen do
            "Political content: parties, politicians, elections, government, political ideology or political memes; not tech policy or regulation news",
          conduct:
            "Insults, harassment, slurs, discrimination, threats, sexual content or personal attacks on someone",
+         sales:
+           "Sells or advertises a product or service, asks people to contact privately ('chama no pv') to buy, lists prices or plans; not job posts, community events or free/open-source projects",
          ok:
            "Normal conversation, technical questions, job posts, articles, events, greetings, or anything that fits none of the other categories"
        }},
@@ -24,10 +26,12 @@ defmodule DevsnorteAdminBot.Moderation.Screen do
     political:
       "Is `message.text` political content about parties, politicians, elections, government or political ideology?",
     conduct:
-      "Does `message.text` insult, harass, threaten or discriminate against a person or group?"
+      "Does `message.text` insult, harass, threaten or discriminate against a person or group?",
+    sales:
+      "Does `message.text` sell or advertise a product or service, ask people to contact privately ('chama no pv') to buy, or list prices or plans? Job posts, community events and free or open-source projects do not count."
   ]
 
-  @nouls [:bet, :piracy, :political, :conduct]
+  @nouls [:bet, :piracy, :political, :conduct, :sales]
 
   def screen(text) do
     Jev.HTTP.post(%{message: %{text: text}}, @questions)

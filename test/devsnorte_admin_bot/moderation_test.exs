@@ -5,6 +5,8 @@ defmodule DevsnorteAdminBot.ModerationTest do
   alias DevsnorteAdminBot.Moderation.{Infringement, Member, Message, ModerateWorker}
   alias DevsnorteAdminBot.Repo
 
+  import Ecto.Query, only: [from: 2]
+
   defp attrs(overrides \\ %{}) do
     Map.merge(
       %{
@@ -71,6 +73,69 @@ defmodule DevsnorteAdminBot.ModerationTest do
     assert {:error, %Ecto.Changeset{}} = Moderation.ingest(Map.delete(attrs(), "kind"))
     assert Repo.aggregate(Member, :count) == 0
     assert Repo.aggregate(Message, :count) == 0
+  end
+
+  describe "media" do
+    alias DevsnorteAdminBot.Moderation.MessageMedia
+
+    defp item(data, mime \\ "image/jpeg"), do: %{"mime" => mime, "data" => Base.encode64(data)}
+
+    defp stored,
+      do:
+        Repo.all(from(mm in MessageMedia, order_by: mm.position, select: {mm.position, mm.mime}))
+
+    test "ingest stores every item in order" do
+      assert {:ok, :new} =
+               Moderation.ingest(attrs(%{"kind" => "image", "media" => [item("a"), item("b")]}))
+
+      assert stored() == [{0, "image/jpeg"}, {1, "image/jpeg"}]
+      assert [%{data: "a"}, %{data: "b"}] = Moderation.list_media("3EB0A1")
+    end
+
+    test "invalid media rejects the whole delivery" do
+      for bad <- [
+            [%{"mime" => "image/jpeg", "data" => "not base64!!"}],
+            [item("a", "image/heic")],
+            [item("a"), item("b"), item("c"), item("d")],
+            [item("")],
+            [],
+            "x",
+            [%{"mime" => "image/jpeg"}]
+          ] do
+        assert {:error, %Ecto.Changeset{}} = Moderation.ingest(attrs(%{"media" => bad})),
+               inspect(bad)
+      end
+
+      assert Repo.aggregate(Message, :count) == 0
+      assert Repo.aggregate(MessageMedia, :count) == 0
+    end
+
+    test "an item over 5 MiB is rejected" do
+      big = item(:binary.copy("a", 5 * 1024 * 1024 + 1))
+      assert {:error, %Ecto.Changeset{}} = Moderation.ingest(attrs(%{"media" => [big]}))
+    end
+
+    test "an edit and a redelivery without media keep the stored media" do
+      assert {:ok, :new} = Moderation.ingest(attrs(%{"kind" => "image", "media" => [item("a")]}))
+      assert {:ok, :duplicate} = Moderation.ingest(attrs(%{"kind" => "image"}))
+
+      assert {:ok, :edited} =
+               Moderation.ingest(
+                 attrs(%{"kind" => "image", "text" => "legenda", "edited" => true})
+               )
+
+      assert {:ok, :edited} = Moderation.ingest(attrs(%{"edited" => true, "media" => nil}))
+      assert [%{data: "a"}] = Moderation.list_media("3EB0A1")
+    end
+
+    test "an edit never replaces the stored media" do
+      assert {:ok, :new} = Moderation.ingest(attrs(%{"media" => [item("a")]}))
+
+      assert {:ok, :edited} =
+               Moderation.ingest(attrs(%{"edited" => true, "media" => [item("zzz")]}))
+
+      assert [%{data: "a"}] = Moderation.list_media("3EB0A1")
+    end
   end
 
   describe "edits" do

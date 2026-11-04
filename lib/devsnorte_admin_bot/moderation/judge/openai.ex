@@ -5,13 +5,13 @@ defmodule DevsnorteAdminBot.Moderation.Judge.OpenAI do
   alias DevsnorteAdminBot.Moderation.Judge
 
   @impl true
-  def complete(system, user, schema) do
+  def complete(system, user, schema, images) do
     settings = Judge.settings(:openai)
 
     body = %{
       model: settings[:model],
       instructions: system,
-      input: user,
+      input: input(user, images),
       reasoning: %{effort: "low"},
       max_output_tokens: 2048,
       text: %{format: %{type: "json_schema", name: "verdict", strict: true, schema: schema}}
@@ -30,6 +30,17 @@ defmodule DevsnorteAdminBot.Moderation.Judge.OpenAI do
       {:error, exception} ->
         {:error, exception}
     end
+  end
+
+  defp input(user, []), do: user
+
+  defp input(user, images) do
+    parts = for %{mime: mime, data: data} <- images, do: image_part(mime, data)
+    [%{role: "user", content: [%{type: "input_text", text: user} | parts]}]
+  end
+
+  defp image_part(mime, data) do
+    %{type: "input_image", image_url: "data:#{mime};base64,#{Base.encode64(data)}", detail: "low"}
   end
 
   defp output_text(output) do

@@ -15,6 +15,7 @@ defmodule DevsnorteAdminBot.Moderation do
     Infringement,
     Member,
     Message,
+    MessageMedia,
     ModerateWorker,
     Policy
   }
@@ -30,6 +31,7 @@ defmodule DevsnorteAdminBot.Moderation do
     :piracy,
     :political,
     :conduct,
+    :sales,
     :confidence,
     :probabilities,
     :model
@@ -79,9 +81,12 @@ defmodule DevsnorteAdminBot.Moderation do
     end
   end
 
-  # sent_at stays the original; the edit's own timestamp is not the message's.
+  # sent_at stays the original; the edit's own timestamp is not the message's. Edits never
+  # touch the stored media: the original image stays with the message.
   defp apply_edit(message, attrs) do
-    attrs = attrs |> Map.delete("sent_at") |> Map.put("member_id", message.member_id)
+    attrs =
+      attrs |> Map.drop(["sent_at", "media"]) |> Map.put("member_id", message.member_id)
+
     changeset = Message.ingest_changeset(message, attrs)
 
     if changeset.valid?, do: persist_edit(message, changeset), else: Repo.rollback(changeset)
@@ -117,6 +122,7 @@ defmodule DevsnorteAdminBot.Moderation do
       returning: true
     )
     |> Multi.run(:message, fn _repo, %{member: member} -> insert_message(attrs, member) end)
+    |> Multi.run(:media, fn _repo, %{message: outcome} -> insert_media(outcome) end)
     |> Multi.run(:job, fn _repo, %{message: outcome} -> enqueue(outcome) end)
     |> Repo.transaction()
     |> case do
@@ -165,7 +171,8 @@ defmodule DevsnorteAdminBot.Moderation do
       {count, _} =
         Repo.insert_all(Message, [row], on_conflict: :nothing, conflict_target: :id)
 
-      {:ok, {if(count == 1, do: :new, else: :duplicate), changeset.changes.id}}
+      outcome = if(count == 1, do: :new, else: :duplicate)
+      {:ok, {outcome, changeset.changes.id, changeset.changes[:incoming_media] || []}}
     else
       {:error, changeset}
     end
@@ -216,7 +223,7 @@ defmodule DevsnorteAdminBot.Moderation do
   Returns `{:ok, outcome}`, or `{:ok, :stale}` (everything rolled back) when the message was
   edited since it was classified.
   """
-  @spec apply_verdict(%Message{}, map(), map(), String.t()) ::
+  @spec apply_verdict(%Message{}, map() | nil, map(), String.t()) ::
           {:ok, Policy.outcome() | :stale} | {:error, term()}
   def apply_verdict(%Message{} = message, screen, verdict, actor) do
     Multi.new()
@@ -310,6 +317,7 @@ defmodule DevsnorteAdminBot.Moderation do
   defp infringement_category("piracy"), do: :piracy
   defp infringement_category("political"), do: :political
   defp infringement_category("conduct"), do: :conduct
+  defp infringement_category("sales"), do: :sales
 
   defp action_kinds(:strike), do: [:delete_message]
 
@@ -386,14 +394,44 @@ defmodule DevsnorteAdminBot.Moderation do
   @doc "A member with infringements, messages (last 50) and actions, each newest first."
   def get_member!(id) do
     infringements =
-      from(i in Infringement, order_by: [desc: i.inserted_at, desc: i.id], preload: :message)
+      from(i in Infringement,
+        order_by: [desc: i.inserted_at, desc: i.id],
+        preload: [message: :media]
+      )
 
-    messages = from(m in Message, order_by: [desc: m.sent_at, desc: m.inserted_at], limit: 50)
+    messages =
+      from(m in Message,
+        order_by: [desc: m.sent_at, desc: m.inserted_at],
+        limit: 50,
+        preload: :media
+      )
+
     actions = from(a in Action, order_by: [desc: a.inserted_at, desc: a.id])
 
     Member
     |> Repo.get!(id)
     |> Repo.preload(infringements: infringements, messages: messages, actions: actions)
+  end
+
+  @doc "`{mime, binary}` of one image of a message (`position` from 0), or nil."
+  def get_media(message_id, position) do
+    Repo.one(
+      from(mm in MessageMedia,
+        where: mm.message_id == ^message_id and mm.position == ^position,
+        select: {mm.mime, mm.data}
+      )
+    )
+  end
+
+  @doc "All images of a message as `%{mime:, data:}`, in position order (blobs included)."
+  def list_media(message_id) do
+    Repo.all(
+      from(mm in MessageMedia,
+        where: mm.message_id == ^message_id,
+        order_by: mm.position,
+        select: %{mime: mm.mime, data: mm.data}
+      )
+    )
   end
 
   def review_count, do: Repo.aggregate(from(m in Message, where: m.status == :review), :count)
@@ -403,7 +441,7 @@ defmodule DevsnorteAdminBot.Moderation do
       from(m in Message,
         where: m.status == :review,
         order_by: [desc: m.sent_at, desc: m.inserted_at],
-        preload: :member
+        preload: [:member, :media]
       )
     )
   end
@@ -591,9 +629,18 @@ defmodule DevsnorteAdminBot.Moderation do
 
   defp broadcast_changed, do: Phoenix.PubSub.broadcast(@pubsub, @topic, {:moderation, :changed})
 
-  defp enqueue({:duplicate, _id}), do: {:ok, :duplicate}
+  # Only a freshly inserted message stores media: a redelivery or edit never replaces it.
+  defp insert_media({:new, id, [_ | _] = rows}) do
+    rows = Enum.map(rows, &Map.put(&1, :message_id, id))
+    {count, _} = Repo.insert_all(MessageMedia, rows)
+    {:ok, count}
+  end
 
-  defp enqueue({:new, id}) do
+  defp insert_media(_outcome), do: {:ok, 0}
+
+  defp enqueue({:duplicate, _id, _media}), do: {:ok, :duplicate}
+
+  defp enqueue({:new, id, _media}) do
     with {:ok, _job} <- Oban.insert(ModerateWorker.new(%{message_id: id})), do: {:ok, :new}
   end
 end

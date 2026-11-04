@@ -89,6 +89,55 @@ defmodule DevsnorteAdminBot.Moderation.JudgeTest do
     assert instructions =~ "‹"
   end
 
+  test "sales is a valid category" do
+    stub(reply(completed([output_text(%{@verdict | "category" => "sales"})])))
+    assert {:ok, %{"category" => "sales"}} = Judge.judge("vendo curso, chama no pv")
+  end
+
+  test "images are sent as input_image parts; blank text says so" do
+    test_pid = self()
+
+    stub(fn conn ->
+      {:ok, raw, conn} = Plug.Conn.read_body(conn)
+      send(test_pid, {:body, Jason.decode!(raw)})
+      reply(completed([output_text(@verdict)])).(conn)
+    end)
+
+    images = [%{mime: "image/jpeg", data: "abc"}, %{mime: "image/png", data: "xyz"}]
+    assert {:ok, _} = Judge.judge(nil, images)
+    assert_receive {:body, %{"input" => [message], "instructions" => instructions}}
+
+    assert %{"role" => "user", "content" => [text, first, second]} = message
+
+    assert text == %{
+             "type" => "input_text",
+             "text" => "<mensagem>\n(a mensagem não tem texto)\n</mensagem>"
+           }
+
+    assert first == %{
+             "type" => "input_image",
+             "image_url" => "data:image/jpeg;base64,#{Base.encode64("abc")}",
+             "detail" => "low"
+           }
+
+    assert second["image_url"] == "data:image/png;base64,#{Base.encode64("xyz")}"
+    assert instructions =~ "quadros de uma mesma figurinha"
+    assert instructions =~ "sales"
+  end
+
+  test "without images the input stays a plain string" do
+    test_pid = self()
+
+    stub(fn conn ->
+      {:ok, raw, conn} = Plug.Conn.read_body(conn)
+      send(test_pid, {:body, Jason.decode!(raw)})
+      reply(completed([output_text(@verdict)])).(conn)
+    end)
+
+    assert {:ok, _} = Judge.judge("oi", [])
+    assert_receive {:body, %{"input" => "<mensagem>\noi\n</mensagem>"}}
+  end
+
   test "sends the documented request" do
     test_pid = self()
 

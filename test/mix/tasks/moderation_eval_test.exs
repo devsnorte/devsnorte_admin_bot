@@ -3,10 +3,10 @@ defmodule Mix.Tasks.Moderation.EvalTest do
 
   alias Mix.Tasks.Moderation.Eval
 
-  @categories ~w(bet piracy political conduct none)
+  @categories ~w(bet piracy political conduct sales none)
 
   defp result(expected, jev_cat, nouls, flagged, claude \\ nil) do
-    base = %{bet: 0.0, piracy: 0.0, political: 0.0, conduct: 0.0}
+    base = %{bet: 0.0, piracy: 0.0, political: 0.0, conduct: 0.0, sales: 0.0}
 
     %{
       expected: expected,

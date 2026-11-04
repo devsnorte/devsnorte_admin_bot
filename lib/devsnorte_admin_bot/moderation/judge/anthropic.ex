@@ -5,7 +5,7 @@ defmodule DevsnorteAdminBot.Moderation.Judge.Anthropic do
   alias DevsnorteAdminBot.Moderation.Judge
 
   @impl true
-  def complete(system, user, schema) do
+  def complete(system, user, schema, images) do
     settings = Judge.settings(:anthropic)
 
     body = %{
@@ -13,7 +13,7 @@ defmodule DevsnorteAdminBot.Moderation.Judge.Anthropic do
       max_tokens: 2048,
       system: system,
       output_config: %{effort: "low", format: %{type: "json_schema", schema: schema}},
-      messages: [%{role: "user", content: user}]
+      messages: [%{role: "user", content: content(user, images)}]
     }
 
     case Req.post(req(settings), url: "/v1/messages", json: body) do
@@ -33,6 +33,17 @@ defmodule DevsnorteAdminBot.Moderation.Judge.Anthropic do
       {:error, exception} ->
         {:error, exception}
     end
+  end
+
+  defp content(user, []), do: user
+
+  defp content(user, images) do
+    blocks =
+      for %{mime: mime, data: data} <- images do
+        %{type: "image", source: %{type: "base64", media_type: mime, data: Base.encode64(data)}}
+      end
+
+    blocks ++ [%{type: "text", text: user}]
   end
 
   # config :req_options (e.g. a test plug, retry: false) overrides these defaults.

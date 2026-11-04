@@ -1,7 +1,7 @@
 defmodule DevsnorteAdminBot.ModerationFixtures do
   @moduledoc "Direct-insert helpers for dashboard tests."
 
-  alias DevsnorteAdminBot.Moderation.{Action, Infringement, Member, Message}
+  alias DevsnorteAdminBot.Moderation.{Action, Infringement, Member, Message, MessageMedia}
   alias DevsnorteAdminBot.Repo
 
   def member(attrs \\ %{}) do
@@ -35,6 +35,24 @@ defmodule DevsnorteAdminBot.ModerationFixtures do
         )
       )
     )
+  end
+
+  @png <<137, 80, 78, 71, 13, 10, 26, 10>>
+
+  @doc "Attaches images (`[{mime, bytes}]`, default one PNG) to a message, in order."
+  def media(message, items \\ [{"image/png", @png}]) do
+    items
+    |> Enum.with_index()
+    |> Enum.each(fn {{mime, data}, position} ->
+      Repo.insert!(%MessageMedia{
+        message_id: message.id,
+        position: position,
+        mime: mime,
+        data: data
+      })
+    end)
+
+    message
   end
 
   def review_message(member, attrs \\ %{}) do

@@ -2,7 +2,7 @@ defmodule DevsnorteAdminBot.Moderation.Message do
   use Ecto.Schema
   import Ecto.Changeset
 
-  alias DevsnorteAdminBot.Moderation.{Action, Infringement, Member}
+  alias DevsnorteAdminBot.Moderation.{Action, Infringement, Member, MessageMedia}
 
   @primary_key {:id, :string, autogenerate: false}
   schema "messages" do
@@ -19,16 +19,36 @@ defmodule DevsnorteAdminBot.Moderation.Message do
     field :screen, :map
     field :verdict, :map
 
+    # Decoded bridge media, set by `ingest_changeset/2` and persisted by `Moderation.ingest/1`.
+    field :incoming_media, {:array, :map}, virtual: true
+
     belongs_to :member, Member
+    has_many :media, MessageMedia, preload_order: [asc: :position]
     has_many :infringements, Infringement
     has_many :actions, Action
 
     timestamps(type: :utc_datetime)
   end
 
+  @doc """
+  Casts a bridge delivery. `"media"` (absent or null = none) is decoded strictly into
+  `incoming_media`; malformed media is an error, since the bridge only sends what it validated.
+  """
   def ingest_changeset(message, attrs) do
+    {media, attrs} = Map.pop(attrs, "media")
+
     message
     |> cast(attrs, [:id, :group_jid, :member_id, :sender_is_admin, :kind, :text, :sent_at])
     |> validate_required([:id, :group_jid, :member_id, :kind, :sent_at])
+    |> put_media(media)
+  end
+
+  defp put_media(changeset, nil), do: changeset
+
+  defp put_media(changeset, media) do
+    case MessageMedia.decode(media) do
+      {:ok, rows} -> put_change(changeset, :incoming_media, rows)
+      :error -> add_error(changeset, :media, "is invalid")
+    end
   end
 end

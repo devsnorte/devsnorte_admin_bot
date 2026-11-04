@@ -2,7 +2,7 @@ defmodule DevsnorteAdminBot.Moderation.ScreenTest do
   use ExUnit.Case, async: true
   alias DevsnorteAdminBot.Moderation.Screen
 
-  @low [bet: 0.01, piracy: 0.02, political: 0.01, conduct: 0.0]
+  @low [bet: 0.01, piracy: 0.02, political: 0.01, conduct: 0.0, sales: 0.0]
 
   defp screened(reply) do
     Req.Test.stub(Jev.HTTP, &Jev.Test.respond(&1, reply))
@@ -24,6 +24,11 @@ defmodule DevsnorteAdminBot.Moderation.ScreenTest do
 
   test "a noul exactly at the threshold is flagged" do
     assert Screen.flagged?(screened([category: :ok] ++ Keyword.put(@low, :bet, 0.2)))
+  end
+
+  test "a sales noul above the threshold is flagged" do
+    assert Screen.flagged?(screened([category: :ok] ++ Keyword.put(@low, :sales, 0.5)))
+    assert Screen.flagged?(screened([category: :sales] ++ @low))
   end
 
   test "a missing noul key is maximally suspicious instead of raising" do

@@ -65,7 +65,10 @@ defmodule DevsnorteAdminBotWeb.ReviewLive do
         <tbody>
           <tr :for={item <- @items}>
             <td><.link navigate={~p"/members/#{item.member_id}"}>{item.member.name}</.link></td>
-            <td>{item.text}</td>
+            <td>
+              {item.text}
+              <.message_media message={item} />
+            </td>
             <td>
               <div>
                 {item.verdict["category"]} · confiança {item.verdict["confidence"]}

@@ -16,7 +16,7 @@ defmodule Mix.Tasks.Moderation.Eval do
 
   alias DevsnorteAdminBot.Moderation.{Judge, Screen}
 
-  @nouls [:bet, :piracy, :political, :conduct]
+  @nouls [:bet, :piracy, :political, :conduct, :sales]
   @thresholds [0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5]
 
   @impl Mix.Task

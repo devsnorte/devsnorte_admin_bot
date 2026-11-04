@@ -57,6 +57,23 @@ defmodule DevsnorteAdminBotWeb.Components do
     """
   end
 
+  attr :message, :map, required: true, doc: "a `Message` with `:media` preloaded"
+
+  @doc "Thumbnails of a message's images (all frames of an animated sticker/GIF)."
+  def message_media(assigns) do
+    ~H"""
+    <div :if={@message.media != []} class="media">
+      <img
+        :for={mm <- @message.media}
+        src={~p"/media/#{@message.id}/#{mm.position}"}
+        alt="Imagem enviada na mensagem"
+        loading="lazy"
+        style="max-width: 240px"
+      />
+    </div>
+    """
+  end
+
   attr :status, :atom, required: true
 
   def status_badge(assigns) do

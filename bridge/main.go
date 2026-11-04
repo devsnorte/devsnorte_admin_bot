@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -253,7 +254,9 @@ func runServe(ctx context.Context) error {
 		pnForLID: func(ctx context.Context, lid types.JID) (types.JID, error) {
 			return client.Store.LIDs.GetPNForLID(ctx, lid)
 		},
-		ctx: ctx,
+		download: client.Download,
+		slice:    animatedSlicer(),
+		ctx:      ctx,
 	}
 	client.AddEventHandler(b.handleEvent)
 	if err := client.Connect(); err != nil {
@@ -299,6 +302,8 @@ type bridge struct {
 	admins *adminCache
 	// pnForLID resolves a LID to a phone-number JID from the local store.
 	pnForLID func(context.Context, types.JID) (types.JID, error)
+	download downloader      // nil disables media forwarding
+	slice    frameSlicer     // nil disables animated media (no ffmpeg)
 	ctx      context.Context // cancelled on shutdown; aborts forward retries
 }
 
@@ -355,6 +360,10 @@ func (b *bridge) build(ctx context.Context, e *events.Message) (msg inboundMessa
 	if !ok {
 		return msg, false
 	}
+	var media []inboundMedia
+	if !e.IsEdit {
+		media = fetchMedia(ctx, id, content, b.download, b.slice)
+	}
 	return inboundMessage{
 		ID:            id,
 		GroupJID:      e.Info.Chat.String(),
@@ -366,5 +375,29 @@ func (b *bridge) build(ctx context.Context, e *events.Message) (msg inboundMessa
 		Text:          text,
 		SentAt:        e.Info.Timestamp.UTC().Format(time.RFC3339),
 		Edited:        e.IsEdit,
+		Media:         media,
 	}, true
+}
+
+// animatedSlicer slices animated media into stills: WebP in pure Go, GIF and mp4 with ffmpeg
+// ($FFMPEG_PATH, default "ffmpeg"). Without ffmpeg only WebP works; the rest is forwarded
+// without media.
+func animatedSlicer() frameSlicer {
+	path := envOr("FFMPEG_PATH", "ffmpeg")
+	var viaFFmpeg frameSlicer
+	if resolved, err := exec.LookPath(path); err != nil {
+		log.Printf("ffmpeg not found (%q): animated GIFs are forwarded without media", path)
+	} else {
+		viaFFmpeg = newFFmpegSlicer(resolved).slice
+	}
+	return func(ctx context.Context, data []byte, ext string) ([][]byte, error) {
+		switch {
+		case ext == "webp":
+			return webpFrames(ctx, data, ext)
+		case viaFFmpeg == nil:
+			return nil, errors.New("no ffmpeg")
+		default:
+			return viaFFmpeg(ctx, data, ext)
+		}
+	}
 }

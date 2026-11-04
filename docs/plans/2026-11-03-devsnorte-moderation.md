@@ -740,11 +740,14 @@ The bridge review (verified against the whatsmeow source) changed the contract; 
 - The judge is provider-agnostic (`Judge.OpenAI` default via the Responses API, `Judge.Anthropic`): select with `JUDGE_PROVIDER=openai|anthropic`, key in `OPENAI_API_KEY`/`ANTHROPIC_API_KEY`, optional `JUDGE_MODEL`; config key `:anthropic` became `:judge`.
 - The bridge needs Go ≥ 1.26 (whatsmeow's go.mod).
 
+- Category `sales` (selling/ads/"chama no pv") is never auto-punished: `Policy.decide/2` returns `:review` for it unless the verdict carries `"confirmed_by"` (an admin confirmed it in the dashboard, which then strikes like any category).
+- Images: the bridge downloads images and static stickers (≤5 MiB; jpeg/png/webp) and slices animated GIFs and WhatsApp GIFs (mp4) into ≤3 JPEG frames with ffmpeg (`FFMPEG_PATH`), sent as `"media": [{mime, data(base64)}]`. Phoenix stores them in `message_media` (blobs never loaded by dashboard queries), skips Jev for messages with media and sends all images to the judge (OpenAI `input_image`, Anthropic `image` blocks); admins see thumbnails served by `GET /media/:message_id/:position` behind `AccessAuth`. Animated WebP stickers are decoded by a pure-Go compositor (`bridge/webpanim.go`, RIFF/ANMF parsing + `golang.org/x/image/webp`), because ffmpeg 8.1.1 cannot decode them.
+
 Task 13 additions: a "Tentar novamente" button for `failed` actions (re-sets `pending` and re-enqueues `ActionWorker`); show `review_reason` in the review queue.
 
 ## Later (not v1)
 
 - Links: resolve redirects/shorteners, check the final domain.
-- Images and stickers: Claude vision (or Jev images once production-ready).
+- Jev images once production-ready (messages with images currently skip Jev and go straight to the judge).
 - Durable bridge forwarding queue (today a Phoenix outage longer than ~5 min loses forwarded messages; they are logged as LOST).
 - Oban pruning/retention for old `messages` text.
