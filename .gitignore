@@ -44,3 +44,6 @@ devsnorte_admin_bot-*.tar
 /bridge/wa-bridge
 /bridge/*.db
 /bridge/*.db-*
+
+# turbo-search local index metadata
+/.claude/turbo-search.json
