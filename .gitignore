@@ -32,3 +32,6 @@ devsnorte_admin_bot-*.tar
 
 # Local secrets (loaded by direnv via .envrc)
 /.env
+
+# Agent worktrees
+/.claude/worktrees/
