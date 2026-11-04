@@ -3,6 +3,7 @@ defmodule DevsnorteAdminBotWeb.StaticAssetsTest do
 
   for path <- [
         "/vendor/phoenix/phoenix.min.js",
+        "/vendor/phoenix_html/phoenix_html.js",
         "/vendor/phoenix_live_view/phoenix_live_view.min.js",
         "/app.css"
       ] do
@@ -15,5 +16,6 @@ defmodule DevsnorteAdminBotWeb.StaticAssetsTest do
     html = conn |> get("/") |> html_response(200)
     assert html =~ "csrf-token"
     assert html =~ "new LiveView.LiveSocket"
+    assert html =~ "/vendor/phoenix_html/phoenix_html.js"
   end
 end

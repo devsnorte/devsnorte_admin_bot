@@ -33,7 +33,11 @@ th { font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; color: 
   border: 1px solid var(--line); background: var(--card); color: var(--fg); font: inherit;
 }
 .btn-danger { background: var(--danger); border-color: var(--danger); color: #fff; }
-.banner-danger, .banner-warn { padding: .75rem 1rem; border-radius: 6px; margin: 0 0 1rem; border: 1px solid; }
+.topbar { display: flex; justify-content: space-between; align-items: center; margin: 0 0 1rem; flex-wrap: wrap; gap: .5rem; }
+.topbar nav { display: flex; gap: 1rem; }
+h2 { font-size: 1.1rem; margin: 1.5rem 0 .5rem; }
+.banner-ok { color: var(--ok); border-color: var(--ok); }
+.banner-danger, .banner-warn, .banner-ok { padding: .75rem 1rem; border-radius: 6px; margin: 0 0 1rem; border: 1px solid; }
 .banner-danger { color: var(--danger); border-color: var(--danger); }
 .banner-warn { color: var(--warn); border-color: var(--warn); }
 @media (max-width: 600px) {

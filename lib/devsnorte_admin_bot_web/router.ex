@@ -18,8 +18,12 @@ defmodule DevsnorteAdminBotWeb.Router do
   scope "/", DevsnorteAdminBotWeb do
     pipe_through :browser
 
-    live_session :admin, on_mount: [{DevsnorteAdminBotWeb.AccessAuth, :admin}] do
-      live "/", HomeLive
+    live_session :admin,
+      on_mount: [{DevsnorteAdminBotWeb.AccessAuth, :admin}, DevsnorteAdminBotWeb.Chrome] do
+      live "/", MembersLive
+      live "/members/:id", MemberLive
+      live "/review", ReviewLive
+      live "/activity", ActivityLive
     end
   end
 

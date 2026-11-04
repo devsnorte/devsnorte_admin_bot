@@ -8,7 +8,9 @@ defmodule DevsnorteAdminBotWeb.Endpoint do
     store: :cookie,
     key: "_devsnorte_admin_bot_key",
     signing_salt: "giotADXg",
-    same_site: "Lax"
+    same_site: "Lax",
+    # The app is only reachable over HTTPS (Cloudflare tunnel); see config/prod.exs.
+    secure: Application.compile_env(:devsnorte_admin_bot, :secure_session_cookie, false)
   ]
 
   socket "/live", Phoenix.LiveView.Socket,
@@ -20,6 +22,12 @@ defmodule DevsnorteAdminBotWeb.Endpoint do
     at: "/vendor/phoenix",
     from: {:phoenix, "priv/static"},
     only: ~w(phoenix.min.js)
+
+  # data-confirm on destructive buttons lives in phoenix_html's JS, not in LiveView's.
+  plug Plug.Static,
+    at: "/vendor/phoenix_html",
+    from: {:phoenix_html, "priv/static"},
+    only: ~w(phoenix_html.js)
 
   plug Plug.Static,
     at: "/vendor/phoenix_live_view",

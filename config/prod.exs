@@ -12,6 +12,10 @@ config :devsnorte_admin_bot, DevsnorteAdminBotWeb.Endpoint,
     ]
   ]
 
+# The app is only reachable over HTTPS (Cloudflare tunnel): mark the session cookie secure.
+# Read at compile time by the endpoint's session options.
+config :devsnorte_admin_bot, :secure_session_cookie, true
+
 # Do not print debug messages in production
 config :logger, level: :info
 

@@ -51,6 +51,8 @@ defmodule DevsnorteAdminBotWeb do
       use Phoenix.LiveView
 
       unquote(html_helpers())
+
+      import DevsnorteAdminBotWeb.Components
     end
   end
 
