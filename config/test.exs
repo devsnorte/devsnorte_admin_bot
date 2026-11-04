@@ -26,8 +26,3 @@ config :phoenix, :plug_init_mode, :runtime
 # Sort query params output of verified routes for robust url comparisons
 config :phoenix,
   sort_verified_routes_query_params: true
-
-config :devsnorte_admin_bot, :tyxter,
-  base_url: "https://api.tyxter.com",
-  api_key: "tx_sandbox_test",
-  webhook_secret: "test_webhook_secret"

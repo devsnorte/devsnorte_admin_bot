@@ -37,9 +37,6 @@ defmodule DevsnorteAdminBotWeb.Endpoint do
   plug Plug.RequestId
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
 
-  # Must run before Plug.Parsers: signature verification needs the raw body.
-  plug DevsnorteAdminBotWeb.TyxterWebhookPlug
-
   plug Plug.Parsers,
     parsers: [:urlencoded, :multipart, :json],
     pass: ["*/*"],

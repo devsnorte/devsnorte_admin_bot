@@ -23,14 +23,6 @@ end
 config :devsnorte_admin_bot, DevsnorteAdminBotWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
-# Secrets come from the environment (.env via direnv locally). Never commit them.
-if config_env() != :test do
-  config :devsnorte_admin_bot, :tyxter,
-    base_url: System.get_env("TYXTER_API_URL", "https://api.tyxter.com"),
-    api_key: System.get_env("TYXTER_API_KEY"),
-    webhook_secret: System.get_env("TYXTER_WEBHOOK_SECRET")
-end
-
 if config_env() == :prod do
   database_path =
     System.get_env("DATABASE_PATH") ||

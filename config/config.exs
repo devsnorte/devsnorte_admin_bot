@@ -11,9 +11,6 @@ config :devsnorte_admin_bot,
   ecto_repos: [DevsnorteAdminBot.Repo],
   generators: [timestamp_type: :utc_datetime]
 
-# Tyxter Messaging (WhatsApp). API base from https://tyxter.com/.well-known/tyxter.json
-config :devsnorte_admin_bot, :tyxter, base_url: "https://api.tyxter.com"
-
 # Configure the endpoint
 config :devsnorte_admin_bot, DevsnorteAdminBotWeb.Endpoint,
   url: [host: "localhost"],
