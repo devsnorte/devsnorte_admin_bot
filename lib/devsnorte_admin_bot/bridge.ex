@@ -19,7 +19,9 @@ defmodule DevsnorteAdminBot.Bridge do
     do: post("/actions/remove", %{group_jid: group_jid, jid: jid})
 
   def health do
-    case Req.get(req(), url: "/health") do
+    # A health probe must fail fast: no retries, short timeout, so the dashboard
+    # banner shows immediately when the bridge is down.
+    case Req.get(req(), url: "/health", retry: false, receive_timeout: 2_000) do
       {:ok, %{status: 200, body: body}} -> {:ok, body}
       other -> {:error, other}
     end
