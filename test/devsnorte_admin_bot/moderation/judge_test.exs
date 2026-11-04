@@ -43,6 +43,18 @@ defmodule DevsnorteAdminBot.Moderation.JudgeTest do
     refute Map.has_key?(map, "confidence")
   end
 
+  test "values are validated strictly" do
+    for {key, bad} <- [
+          {"violation", "false"},
+          {"category", "spam"},
+          {"confidence", "very high"},
+          {"reason_pt", nil}
+        ] do
+      stub(reply([text_block(Map.put(@verdict, key, bad))]))
+      assert {:error, {:invalid_verdict, _}} = Judge.judge("x"), "#{key}=#{inspect(bad)}"
+    end
+  end
+
   test "no text block is an error" do
     stub(reply([%{"type" => "thinking", "thinking" => "hmm"}]))
     assert {:error, :no_text_block} = Judge.judge("x")

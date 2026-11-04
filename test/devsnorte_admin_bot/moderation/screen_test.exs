@@ -26,6 +26,11 @@ defmodule DevsnorteAdminBot.Moderation.ScreenTest do
     assert Screen.flagged?(screened([category: :ok] ++ Keyword.put(@low, :bet, 0.2)))
   end
 
+  test "a missing noul key is maximally suspicious instead of raising" do
+    reply = %{category: :ok, bet: 0.0, piracy: 0.0, political: 0.0}
+    assert Screen.flagged?(reply, 0.2)
+  end
+
   test "Jev 500 returns an error" do
     Req.Test.stub(Jev.HTTP, &Jev.Test.error(&1, 500, "boom"))
     assert {:error, _} = Screen.screen("oi")

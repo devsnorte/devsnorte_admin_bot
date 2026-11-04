@@ -2,6 +2,8 @@ defmodule DevsnorteAdminBot.Moderation.Judge do
   @moduledoc "Claude confirms or rejects what Jev flagged. Returns the verdict map Policy expects."
 
   @required ["violation", "category", "confidence", "reason_pt"]
+  @categories ~w(bet piracy political conduct none)
+  @confidences ~w(high medium low)
 
   @schema %{
     type: "object",
@@ -9,8 +11,8 @@ defmodule DevsnorteAdminBot.Moderation.Judge do
     required: @required,
     properties: %{
       violation: %{type: "boolean"},
-      category: %{type: "string", enum: ["bet", "piracy", "political", "conduct", "none"]},
-      confidence: %{type: "string", enum: ["high", "medium", "low"]},
+      category: %{type: "string", enum: @categories},
+      confidence: %{type: "string", enum: @confidences},
       reason_pt: %{type: "string"}
     }
   }
@@ -64,14 +66,19 @@ defmodule DevsnorteAdminBot.Moderation.Judge do
 
   defp decode(nil), do: {:error, :no_text_block}
 
-  defp validate(%{} = verdict) do
-    if Enum.all?(@required, &Map.has_key?(verdict, &1)),
-      do: {:ok, verdict},
-      else: {:error, {:invalid_verdict, verdict}}
-  end
+  defp validate(
+         %{
+           "violation" => violation,
+           "category" => category,
+           "confidence" => confidence,
+           "reason_pt" => reason
+         } = verdict
+       )
+       when is_boolean(violation) and category in @categories and confidence in @confidences and
+              is_binary(reason),
+       do: {:ok, verdict}
 
-  defp validate(other), do: {:error, {:invalid_verdict, other}}
-
+  defp validate(verdict), do: {:error, {:invalid_verdict, verdict}}
   # config :req_options (e.g. a test plug, retry: false) overrides these defaults.
   defp req do
     [

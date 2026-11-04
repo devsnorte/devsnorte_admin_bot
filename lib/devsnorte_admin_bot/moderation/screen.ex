@@ -33,9 +33,10 @@ defmodule DevsnorteAdminBot.Moderation.Screen do
     Jev.HTTP.post(%{message: %{text: text}}, @questions)
   end
 
-  @doc "True when Claude must confirm: a non-ok category or any rule above the threshold."
+  @doc "True when Claude must confirm: a non-ok category or any rule above the threshold.
+  A missing noul counts as 1.0: when unsure, Claude looks."
   def flagged?(reply, threshold \\ configured_threshold()) do
-    reply.category != :ok or Enum.any?(@nouls, &(Map.fetch!(reply, &1) >= threshold))
+    reply.category != :ok or Enum.any?(@nouls, &(Map.get(reply, &1, 1.0) >= threshold))
   end
 
   defp configured_threshold do

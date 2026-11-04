@@ -2,7 +2,9 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorker do
   @moduledoc """
   Classifies one message: Jev screens, Claude judges only what Jev flags, `Policy` decides.
   A Jev/Claude failure never punishes and never marks the message ok: it retries, and only
-  on the final attempt marks the message `:error`.
+  on the final attempt marks the message `:error`. The same holds for a raised exception: on
+  the final attempt the message is marked `:error` before the exception is re-raised, so it is
+  never left `:pending` forever.
   """
   use Oban.Worker, queue: :moderation, max_attempts: 10
 
@@ -12,18 +14,23 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorker do
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"message_id" => id}} = job) do
-    message = Repo.get!(Message, id)
+    process(Repo.get!(Message, id), job)
+  end
 
-    cond do
-      message.status != :pending ->
-        :ok
+  defp process(%Message{status: status}, _job) when status != :pending, do: :ok
 
-      message.sender_is_admin == true or blank?(message.text) ->
-        finish(message, :skipped)
-
-      true ->
-        classify(message, job)
+  defp process(message, job) do
+    if message.sender_is_admin == true or blank?(message.text) do
+      finish(message, :skipped)
+    else
+      classify(message, job)
     end
+  rescue
+    exception ->
+      # finish/3 is compare-and-set on the classified message, so an edit that landed
+      # meanwhile (with its own fresh job) is not clobbered.
+      if job.attempt >= job.max_attempts, do: Moderation.finish(message, :error)
+      reraise exception, __STACKTRACE__
   end
 
   defp classify(message, job) do

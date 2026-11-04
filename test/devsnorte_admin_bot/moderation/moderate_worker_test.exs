@@ -340,6 +340,23 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
       assert Repo.all(Action) == []
     end
 
+    test "an exception on the final attempt marks the message error and still raises" do
+      id = ingest()
+      Req.Test.stub(Jev.HTTP, fn _conn -> raise "boom" end)
+
+      assert_raise RuntimeError, "boom", fn -> run(id, attempt: 10) end
+      assert message(id).status == :error
+      assert Repo.all(Infringement) == []
+    end
+
+    test "an exception on an earlier attempt raises and leaves the message pending" do
+      id = ingest()
+      Req.Test.stub(Jev.HTTP, fn _conn -> raise "boom" end)
+
+      assert_raise RuntimeError, "boom", fn -> run(id, attempt: 3) end
+      assert message(id).status == :pending
+    end
+
     test "Claude failure never punishes and retries" do
       id = ingest()
       stub_jev(@flagged)

@@ -294,13 +294,19 @@ defmodule DevsnorteAdminBot.Moderation do
     Repo.insert(%Infringement{
       member_id: message.member_id,
       message_id: message.id,
-      category: String.to_existing_atom(verdict["category"]),
+      category: infringement_category(verdict["category"]),
       reason: verdict["reason_pt"],
       created_by: actor
     })
   end
 
   defp insert_infringement(_outcome, _message, _verdict, _actor), do: {:ok, nil}
+
+  # Explicit mapping: verdicts are validated strings, never turned into atoms blindly.
+  defp infringement_category("bet"), do: :bet
+  defp infringement_category("piracy"), do: :piracy
+  defp infringement_category("political"), do: :political
+  defp infringement_category("conduct"), do: :conduct
 
   defp action_kinds(:strike), do: [:delete_message]
 
