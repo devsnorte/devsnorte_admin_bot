@@ -1,0 +1,18 @@
+defmodule DevsnorteAdminBot.Moderation.Infringement do
+  use Ecto.Schema
+
+  alias DevsnorteAdminBot.Moderation.{Member, Message}
+
+  schema "infringements" do
+    field :category, Ecto.Enum, values: [:bet, :piracy, :political, :conduct]
+    field :reason, :string
+    field :created_by, :string
+    field :voided_at, :utc_datetime
+    field :voided_by, :string
+
+    belongs_to :member, Member
+    belongs_to :message, Message, type: :string
+
+    timestamps(type: :utc_datetime)
+  end
+end
