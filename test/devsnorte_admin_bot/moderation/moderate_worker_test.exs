@@ -321,6 +321,70 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
     end
   end
 
+  describe "duplicate removals" do
+    test "an already removed member gets the infringement and delete, but no second removal" do
+      id = ingest()
+      member_for(id) |> Ecto.Changeset.change(status: :removed) |> Repo.update!()
+      stub_jev(@flagged)
+      stub_claude(verdict())
+
+      assert :ok = run(id)
+      assert message(id).status == :violation
+      assert [%Infringement{}] = Repo.all(Infringement)
+      assert [%Action{kind: :delete_message}] = Repo.all(Action)
+    end
+
+    test "a pending removal is not duplicated" do
+      id = ingest()
+      m = message(id)
+
+      Repo.insert!(%Action{
+        kind: :remove_member,
+        group_jid: m.group_jid,
+        member_id: m.member_id,
+        created_by: "admin@x"
+      })
+
+      stub_jev(@flagged)
+      stub_claude(verdict())
+
+      assert :ok = run(id)
+      assert [%Infringement{}] = Repo.all(Infringement)
+
+      assert Repo.all(Action) |> Enum.map(& &1.kind) |> Enum.sort() == [
+               :delete_message,
+               :remove_member
+             ]
+
+      assert Repo.aggregate(Action, :count) == 2
+    end
+
+    test "a second infringement for the same message fails the transaction without punishing" do
+      id = ingest()
+      m = message(id)
+
+      Repo.insert!(%Infringement{
+        member_id: m.member_id,
+        message_id: id,
+        category: :bet,
+        created_by: "bot"
+      })
+
+      stub_jev(@flagged)
+      stub_claude(verdict())
+
+      assert {:error, %Ecto.Changeset{}} = run(id)
+      assert message(id).status == :pending
+      assert Repo.aggregate(Infringement, :count) == 1
+      assert Repo.all(Action) == []
+      refute_enqueued(worker: ActionWorker)
+
+      assert :ok = run(id, attempt: 10)
+      assert message(id).status == :error
+      assert Repo.all(Action) == []
+    end
+  end
+
   describe "failures" do
     test "Jev 500 on the first attempt errors and leaves the message pending" do
       id = ingest()

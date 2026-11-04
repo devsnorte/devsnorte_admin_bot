@@ -291,13 +291,16 @@ defmodule DevsnorteAdminBot.Moderation do
 
   defp insert_infringement(outcome, message, verdict, actor)
        when outcome in [:strike, :strike_and_ban, :ban] do
-    Repo.insert(%Infringement{
+    %Infringement{
       member_id: message.member_id,
       message_id: message.id,
       category: infringement_category(verdict["category"]),
       reason: verdict["reason_pt"],
       created_by: actor
-    })
+    }
+    |> Ecto.Changeset.change()
+    |> Ecto.Changeset.unique_constraint(:message_id)
+    |> Repo.insert()
   end
 
   defp insert_infringement(_outcome, _message, _verdict, _actor), do: {:ok, nil}
@@ -318,6 +321,7 @@ defmodule DevsnorteAdminBot.Moderation do
   defp insert_actions(outcome, message, actor) do
     outcome
     |> action_kinds()
+    |> reject_duplicate_removal(message.member_id)
     |> Enum.reduce_while({:ok, []}, fn kind, {:ok, acc} ->
       with {:ok, action} <-
              Repo.insert(%Action{
@@ -333,6 +337,21 @@ defmodule DevsnorteAdminBot.Moderation do
         {:error, reason} -> {:halt, {:error, reason}}
       end
     end)
+  end
+
+  # An automatic ban must not queue a second removal for a member who is already gone or
+  # already has one pending; the infringement and the message deletion still happen.
+  defp reject_duplicate_removal(kinds, member_id) do
+    if removal_redundant?(member_id), do: List.delete(kinds, :remove_member), else: kinds
+  end
+
+  defp removal_redundant?(member_id) do
+    Repo.exists?(from(m in Member, where: m.id == ^member_id and m.status == :removed)) or
+      Repo.exists?(
+        from(a in Action,
+          where: a.member_id == ^member_id and a.kind == :remove_member and a.status == :pending
+        )
+      )
   end
 
   ## Dashboard

@@ -12,10 +12,11 @@ defmodule DevsnorteAdminBot.Application do
       DevsnorteAdminBot.Repo,
       {Ecto.Migrator,
        repos: Application.fetch_env!(:devsnorte_admin_bot, :ecto_repos), skip: skip_migrations?()},
+      # Before Oban: jobs broadcast on this PubSub as soon as Oban starts running them.
+      {Phoenix.PubSub, name: DevsnorteAdminBot.PubSub},
       {Oban, Application.fetch_env!(:devsnorte_admin_bot, Oban)},
       {DNSCluster,
        query: Application.get_env(:devsnorte_admin_bot, :dns_cluster_query) || :ignore},
-      {Phoenix.PubSub, name: DevsnorteAdminBot.PubSub},
       # Start a worker by calling: DevsnorteAdminBot.Worker.start_link(arg)
       # {DevsnorteAdminBot.Worker, arg},
       # Start to serve requests, typically the last entry
