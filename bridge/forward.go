@@ -1,0 +1,98 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"strconv"
+	"time"
+)
+
+const (
+	maxAttempts = 10
+	baseBackoff = time.Second
+	maxBackoff  = 60 * time.Second
+)
+
+// inboundMessage is the Bridge -> Phoenix payload.
+type inboundMessage struct {
+	ID            string  `json:"id"`
+	GroupJID      string  `json:"group_jid"`
+	SenderJID     string  `json:"sender_jid"`
+	SenderPhone   *string `json:"sender_phone"`
+	SenderName    string  `json:"sender_name"`
+	SenderIsAdmin bool    `json:"sender_is_admin"`
+	Kind          string  `json:"kind"`
+	Text          *string `json:"text"`
+	SentAt        string  `json:"sent_at"`
+}
+
+type forwarder struct {
+	url    string
+	secret string
+	http   *http.Client
+	sleep  func(ctx context.Context, d time.Duration)
+}
+
+func newForwarder(phoenixURL, secret string) *forwarder {
+	return &forwarder{
+		url:    phoenixURL + "/bridge/messages",
+		secret: secret,
+		http:   &http.Client{Timeout: 15 * time.Second},
+		sleep: func(ctx context.Context, d time.Duration) {
+			select {
+			case <-ctx.Done():
+			case <-time.After(d):
+			}
+		},
+	}
+}
+
+// send posts body with retries. 401/413/422 are permanent and dropped.
+func (f *forwarder) send(ctx context.Context, id string, body []byte) {
+	backoff := baseBackoff
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		status, err := f.post(ctx, body)
+		switch {
+		case err == nil && status/100 == 2:
+			return
+		case err == nil && (status == 401 || status == 413 || status == 422):
+			log.Printf("forward %s: permanent failure status %d, dropping", id, status)
+			return
+		}
+		if err != nil {
+			log.Printf("forward %s: attempt %d/%d: %v", id, attempt, maxAttempts, err)
+		} else {
+			log.Printf("forward %s: attempt %d/%d: status %d", id, attempt, maxAttempts, status)
+		}
+		if attempt == maxAttempts || ctx.Err() != nil {
+			break
+		}
+		f.sleep(ctx, backoff)
+		if backoff *= 2; backoff > maxBackoff {
+			backoff = maxBackoff
+		}
+	}
+	log.Printf("forward %s: LOST after retries", id)
+}
+
+func (f *forwarder) post(ctx context.Context, body []byte) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, f.url, bytes.NewReader(body))
+	if err != nil {
+		return 0, err
+	}
+	ts := time.Now().Unix()
+	req.Header.Set("content-type", "application/json")
+	req.Header.Set(headerTimestamp, strconv.FormatInt(ts, 10))
+	req.Header.Set(headerSignature, sign(f.secret, ts, body))
+	resp, err := f.http.Do(req)
+	if err != nil {
+		return 0, fmt.Errorf("transport: %w", err)
+	}
+	defer resp.Body.Close()
+	io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode, nil
+}

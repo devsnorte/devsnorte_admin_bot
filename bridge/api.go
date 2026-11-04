@@ -1,0 +1,164 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"time"
+
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/types"
+)
+
+const (
+	maxBodyBytes  = 64 << 10
+	actionTimeout = 30 * time.Second
+)
+
+// actions is the whatsmeow surface the API needs (an interface only for tests).
+type actions interface {
+	Delete(ctx context.Context, group, sender types.JID, id string) error
+	Remove(ctx context.Context, group, jid types.JID) error
+}
+
+type waActions struct{ c *whatsmeow.Client }
+
+func (a waActions) Delete(ctx context.Context, group, sender types.JID, id string) error {
+	_, err := a.c.SendMessage(ctx, group, a.c.BuildRevoke(group, sender, id))
+	return err
+}
+
+func (a waActions) Remove(ctx context.Context, group, jid types.JID) error {
+	res, err := a.c.UpdateGroupParticipants(ctx, group, []types.JID{jid}, whatsmeow.ParticipantChangeRemove)
+	if err != nil {
+		return err
+	}
+	for _, p := range res {
+		if p.Error != 0 {
+			return fmt.Errorf("remove %s failed with code %d", p.JID, p.Error)
+		}
+	}
+	return nil
+}
+
+type apiServer struct {
+	secret string
+	watch  map[types.JID]bool
+	acts   actions
+	health func() (connected, loggedIn bool)
+	now    func() time.Time
+}
+
+func (s *apiServer) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", s.handleHealth)
+	mux.HandleFunc("/actions/delete", s.handleDelete)
+	mux.HandleFunc("/actions/remove", s.handleRemove)
+	return mux
+}
+
+func (s *apiServer) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		return
+	}
+	c, l := s.health()
+	writeJSON(w, http.StatusOK, map[string]bool{"connected": c, "logged_in": l})
+}
+
+func (s *apiServer) handleDelete(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		GroupJID  string `json:"group_jid"`
+		SenderJID string `json:"sender_jid"`
+		MessageID string `json:"message_id"`
+	}
+	if !s.readSigned(w, r, &req) {
+		return
+	}
+	group, ok := s.watchedGroup(w, req.GroupJID)
+	if !ok {
+		return
+	}
+	sender, err := types.ParseJID(req.SenderJID)
+	if err != nil || sender.IsEmpty() || req.MessageID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid sender_jid or message_id"})
+		return
+	}
+	s.run(w, r, func(ctx context.Context) error { return s.acts.Delete(ctx, group, sender, req.MessageID) })
+}
+
+func (s *apiServer) handleRemove(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		GroupJID string `json:"group_jid"`
+		JID      string `json:"jid"`
+	}
+	if !s.readSigned(w, r, &req) {
+		return
+	}
+	group, ok := s.watchedGroup(w, req.GroupJID)
+	if !ok {
+		return
+	}
+	jid, err := types.ParseJID(req.JID)
+	if err != nil || jid.IsEmpty() {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid jid"})
+		return
+	}
+	s.run(w, r, func(ctx context.Context) error { return s.acts.Remove(ctx, group, jid) })
+}
+
+// readSigned enforces POST, size limit, HMAC and JSON decoding. It writes the
+// error response itself and returns false on failure.
+func (s *apiServer) readSigned(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		return false
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "body too large"})
+		} else {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unreadable body"})
+		}
+		return false
+	}
+	if err := verify(s.secret, r.Header.Get(headerTimestamp), r.Header.Get(headerSignature), body, s.now()); err != nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
+		return false
+	}
+	if err := json.Unmarshal(body, dst); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid json"})
+		return false
+	}
+	return true
+}
+
+func (s *apiServer) watchedGroup(w http.ResponseWriter, raw string) (types.JID, bool) {
+	g, err := types.ParseJID(raw)
+	if err != nil || !s.watch[g] {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "group not watched"})
+		return types.JID{}, false
+	}
+	return g, true
+}
+
+func (s *apiServer) run(w http.ResponseWriter, r *http.Request, fn func(context.Context) error) {
+	ctx, cancel := context.WithTimeout(r.Context(), actionTimeout)
+	defer cancel()
+	if err := fn(ctx); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("content-type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}

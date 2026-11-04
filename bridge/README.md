@@ -1,0 +1,48 @@
+# wa-bridge
+
+Transport-only sidecar between a WhatsApp group and the Phoenix moderation app. It forwards group messages to Phoenix and executes delete/remove commands coming back. No business logic lives here.
+
+> **WARNING: unofficial client.** This uses [whatsmeow](https://github.com/tulir/whatsmeow), a WhatsApp Web client, not the official Business API. It violates WhatsApp's Terms of Service and the number can be banned at any time. Use a **dedicated number**, never a personal one. That number must be **admin** in every watched group, otherwise delete/remove fail.
+
+## Environment
+
+| Var | Required | Default | Meaning |
+|---|---|---|---|
+| `PHOENIX_URL` | serve | | Base URL of Phoenix, e.g. `http://phoenix:4000` |
+| `BRIDGE_SECRET` | serve | | Shared HMAC secret (both directions), non-empty |
+| `WATCH_GROUPS` | serve | | Comma-separated group JIDs (`120363...@g.us`) |
+| `LISTEN_ADDR` | no | `:8090` | Action API listen address |
+| `DB_PATH` | no | `/data/wa.db` | whatsmeow SQLite session store (keep on a volume) |
+
+## Subcommands
+
+- `wa-bridge link` pairs via a QR in the terminal (WhatsApp > Linked devices). Exits 0 once paired, or immediately if already linked.
+- `wa-bridge groups` prints `JID<TAB>name<TAB>participants<TAB>bot_is_admin` for every joined group. Use it to fill `WATCH_GROUPS`.
+- `wa-bridge serve` (default) refuses to start unless linked, then forwards messages and serves the API. SIGINT/SIGTERM shut down gracefully.
+
+## Wire contract
+
+Signature: `hex(HMAC-SHA256(secret, "<unix_ts_seconds>.<raw_body>"))`, lowercase, in headers `x-bridge-timestamp` and `x-bridge-signature`. Receivers reject timestamps outside +-300s.
+
+**Bridge -> Phoenix** `POST {PHOENIX_URL}/bridge/messages`:
+
+```json
+{"id":"3EB0A1...","group_jid":"120363...@g.us","sender_jid":"123456@lid",
+ "sender_phone":"5591999999999","sender_name":"Fulano","sender_is_admin":false,
+ "kind":"text","text":"bom dia","sent_at":"2026-11-03T12:00:00Z"}
+```
+
+`kind` is `text|image|sticker|other`; `sender_phone` and `text` are JSON `null` when unknown/empty (image captions count as text). Non-2xx and transport errors are retried with backoff 1s doubling to 60s, max 10 attempts, then logged as `LOST`. 401/413/422 are permanent and dropped. Edited messages are ignored (known v1 gap).
+
+**Phoenix -> Bridge** (signed the same way, 64KB body limit):
+
+- `POST /actions/delete` `{"group_jid","sender_jid","message_id"}`
+- `POST /actions/remove` `{"group_jid","jid"}`
+
+Responses: 200 `{"ok":true}`, 400 unwatched group or bad JID, 401 bad signature, 405 wrong method, 413 too big, 502 WhatsApp call failed.
+
+`GET /health` (unauthenticated) returns `{"connected":bool,"logged_in":bool}`. `logged_in:false` after a `LoggedOut` event means re-run `link`.
+
+## Build
+
+Requires CGO (go-sqlite3) and Go 1.26+ (whatsmeow's requirement): `go build -o wa-bridge .`

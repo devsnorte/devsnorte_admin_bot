@@ -1,0 +1,287 @@
+// Command wa-bridge is a transport-only WhatsApp <-> Phoenix sidecar built on whatsmeow.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	_ "github.com/mattn/go-sqlite3"
+	"github.com/mdp/qrterminal/v3"
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/store/sqlstore"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+	waLog "go.mau.fi/whatsmeow/util/log"
+)
+
+func main() {
+	cmd := "serve"
+	if len(os.Args) > 1 {
+		cmd = os.Args[1]
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	var err error
+	switch cmd {
+	case "link":
+		err = runLink(ctx)
+	case "groups":
+		err = runGroups(ctx)
+	case "serve":
+		err = runServe(ctx)
+	default:
+		err = fmt.Errorf("unknown command %q (use link, groups or serve)", cmd)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func newClient(ctx context.Context) (*whatsmeow.Client, error) {
+	dbLog := waLog.Stdout("db", "INFO", true)
+	dsn := "file:" + envOr("DB_PATH", "/data/wa.db") + "?_foreign_keys=on"
+	container, err := sqlstore.New(ctx, "sqlite3", dsn, dbLog)
+	if err != nil {
+		return nil, fmt.Errorf("open store: %w", err)
+	}
+	device, err := container.GetFirstDevice(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load device: %w", err)
+	}
+	return whatsmeow.NewClient(device, waLog.Stdout("wa", "INFO", true)), nil
+}
+
+func runLink(ctx context.Context) error {
+	client, err := newClient(ctx)
+	if err != nil {
+		return err
+	}
+	if client.Store.ID != nil {
+		fmt.Println("already linked as", client.Store.ID.String())
+		return nil
+	}
+	qrChan, err := client.GetQRChannel(ctx)
+	if err != nil {
+		return err
+	}
+	if err := client.Connect(); err != nil {
+		return err
+	}
+	defer client.Disconnect()
+	for item := range qrChan {
+		switch item.Event {
+		case "code":
+			fmt.Println("Scan this QR in WhatsApp > Linked devices:")
+			qrterminal.GenerateHalfBlock(item.Code, qrterminal.L, os.Stdout)
+		case "success":
+			fmt.Println("linked successfully")
+			return nil
+		default:
+			return fmt.Errorf("pairing failed: %s", item.Event)
+		}
+	}
+	return errors.New("pairing aborted")
+}
+
+// connectAndWait connects and blocks until the client reports Connected (or ctx/timeout ends).
+func connectAndWait(ctx context.Context, client *whatsmeow.Client) error {
+	ready := make(chan struct{}, 1)
+	client.AddEventHandler(func(evt any) {
+		if _, ok := evt.(*events.Connected); ok {
+			select {
+			case ready <- struct{}{}:
+			default:
+			}
+		}
+	})
+	if err := client.Connect(); err != nil {
+		return err
+	}
+	select {
+	case <-ready:
+		return nil
+	case <-time.After(30 * time.Second):
+		return errors.New("timed out waiting for connection")
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func requireLinked(client *whatsmeow.Client) error {
+	if client.Store.ID == nil {
+		return errors.New("not linked: run `wa-bridge link` first")
+	}
+	return nil
+}
+
+func runGroups(ctx context.Context) error {
+	client, err := newClient(ctx)
+	if err != nil {
+		return err
+	}
+	if err := requireLinked(client); err != nil {
+		return err
+	}
+	if err := connectAndWait(ctx, client); err != nil {
+		return err
+	}
+	defer client.Disconnect()
+
+	groups, err := client.GetJoinedGroups(ctx)
+	if err != nil {
+		return err
+	}
+	own := map[string]bool{client.Store.ID.User: true}
+	if lid := client.Store.GetLID(); !lid.IsEmpty() {
+		own[lid.User] = true
+	}
+	for _, g := range groups {
+		fmt.Printf("%s\t%s\t%d\t%t\n", g.JID, g.Name, len(g.Participants), botIsAdmin(g, own))
+	}
+	return nil
+}
+
+func botIsAdmin(g *types.GroupInfo, own map[string]bool) bool {
+	for _, p := range g.Participants {
+		if !p.IsAdmin && !p.IsSuperAdmin {
+			continue
+		}
+		if own[p.JID.User] || own[p.LID.User] || own[p.PhoneNumber.User] {
+			return true
+		}
+	}
+	return false
+}
+
+func runServe(ctx context.Context) error {
+	phoenixURL := strings.TrimRight(os.Getenv("PHOENIX_URL"), "/")
+	secret := os.Getenv("BRIDGE_SECRET")
+	if phoenixURL == "" {
+		return errors.New("PHOENIX_URL is required")
+	}
+	if secret == "" {
+		return errors.New("BRIDGE_SECRET is required")
+	}
+	watch, err := parseWatchGroups(os.Getenv("WATCH_GROUPS"))
+	if err != nil {
+		return fmt.Errorf("WATCH_GROUPS: %w", err)
+	}
+
+	client, err := newClient(ctx)
+	if err != nil {
+		return err
+	}
+	if err := requireLinked(client); err != nil {
+		return err
+	}
+
+	b := &bridge{
+		watch:  watch,
+		fwd:    newForwarder(phoenixURL, secret),
+		admins: newAdminCache(client.GetGroupInfo),
+		ctx:    ctx,
+	}
+	client.AddEventHandler(b.handleEvent)
+	if err := client.Connect(); err != nil {
+		return err
+	}
+
+	api := &apiServer{
+		secret: secret,
+		watch:  watch,
+		acts:   waActions{client},
+		health: func() (bool, bool) { return client.IsConnected(), client.IsLoggedIn() },
+		now:    time.Now,
+	}
+	srv := &http.Server{
+		Addr:              envOr("LISTEN_ADDR", ":8090"),
+		Handler:           api.routes(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.ListenAndServe() }()
+	log.Printf("serving on %s, watching %d group(s)", srv.Addr, len(watch))
+
+	select {
+	case err = <-errCh:
+	case <-ctx.Done():
+		log.Print("shutting down")
+		shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		err = srv.Shutdown(shutCtx)
+	}
+	client.Disconnect()
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
+type bridge struct {
+	watch  map[types.JID]bool
+	fwd    *forwarder
+	admins *adminCache
+	ctx    context.Context // cancelled on shutdown; aborts forward retries
+}
+
+func (b *bridge) handleEvent(evt any) {
+	switch e := evt.(type) {
+	case *events.Message:
+		b.handleMessage(e)
+	case *events.GroupInfo:
+		b.admins.invalidate(e.JID)
+	case *events.LoggedOut:
+		log.Printf("LOGGED OUT of WhatsApp (on_connect=%t reason=%v): re-run `wa-bridge link`", e.OnConnect, e.Reason)
+	case *events.Connected:
+		log.Print("connected to WhatsApp")
+	case *events.Disconnected:
+		log.Print("disconnected from WhatsApp (auto-reconnect)")
+	}
+}
+
+func (b *bridge) handleMessage(e *events.Message) {
+	// Edits are ignored: known v1 gap, an edited message is not re-moderated.
+	if !e.Info.IsGroup || !b.watch[e.Info.Chat] || e.Info.IsFromMe || e.IsEdit {
+		return
+	}
+	// Never block the whatsmeow event loop.
+	// ponytail: one goroutine per message, unbounded; add a worker pool if volume demands.
+	go func() {
+		kind, text := extract(e.Message)
+		msg := inboundMessage{
+			ID:            e.Info.ID,
+			GroupJID:      e.Info.Chat.String(),
+			SenderJID:     e.Info.Sender.String(),
+			SenderPhone:   senderPhone(e.Info.Sender, e.Info.SenderAlt),
+			SenderName:    e.Info.PushName,
+			SenderIsAdmin: b.admins.isAdmin(b.ctx, e.Info.Chat, e.Info.Sender, e.Info.SenderAlt),
+			Kind:          kind,
+			Text:          text,
+			SentAt:        e.Info.Timestamp.UTC().Format(time.RFC3339),
+		}
+		body, err := json.Marshal(msg)
+		if err != nil {
+			log.Printf("marshal %s: %v", msg.ID, err)
+			return
+		}
+		b.fwd.send(b.ctx, msg.ID, body)
+	}()
+}
