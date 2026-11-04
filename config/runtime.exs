@@ -60,6 +60,17 @@ if config_env() == :prod do
       You can generate one by calling: mix phx.gen.secret
       """
 
+  config :devsnorte_admin_bot, :access,
+    mode: :cloudflare,
+    team_domain: System.get_env("CF_ACCESS_TEAM_DOMAIN", "your-team.cloudflareaccess.com"),
+    aud:
+      System.get_env("CF_ACCESS_AUD") ||
+        raise("""
+        environment variable CF_ACCESS_AUD is missing.
+        It is the Application Audience (AUD) tag of the Cloudflare Access application
+        (Zero Trust dashboard > Access > Applications > your app > Overview).
+        """)
+
   host = System.get_env("PHX_HOST") || "example.com"
 
   config :devsnorte_admin_bot, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")

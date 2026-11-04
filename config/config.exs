@@ -54,6 +54,14 @@ config :devsnorte_admin_bot, :anthropic,
 
 config :devsnorte_admin_bot, :bridge, req_options: []
 
+# :disabled trusts everyone as dev@localhost (dev/test only). Prod switches to
+# :cloudflare in runtime.exs.
+config :devsnorte_admin_bot, :access,
+  mode: :disabled,
+  team_domain: "your-team.cloudflareaccess.com",
+  aud: nil,
+  req_options: []
+
 config :jev, model: "jev-1.14.0"
 
 # Import environment specific config. This must remain at the bottom
