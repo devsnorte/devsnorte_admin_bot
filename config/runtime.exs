@@ -23,6 +23,19 @@ end
 config :devsnorte_admin_bot, DevsnorteAdminBotWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
+# Secrets come from the environment (.env via direnv locally). Never commit them.
+if config_env() != :test do
+  config :devsnorte_admin_bot, :moderation, enforcement: System.get_env("ENFORCEMENT") == "on"
+
+  config :devsnorte_admin_bot, :anthropic, api_key: System.get_env("ANTHROPIC_API_KEY")
+
+  config :devsnorte_admin_bot, :bridge,
+    url: System.get_env("BRIDGE_URL", "http://localhost:8090"),
+    secret: System.get_env("BRIDGE_SECRET")
+
+  config :jev, api_key: System.get_env("TYPESAFE_API_KEY")
+end
+
 if config_env() == :prod do
   database_path =
     System.get_env("DATABASE_PATH") ||

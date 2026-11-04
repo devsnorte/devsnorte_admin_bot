@@ -30,6 +30,28 @@ config :logger, :default_formatter,
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
 
+# Oban on SQLite: the Lite engine defaults to the in-BEAM PG notifier and an
+# isolated peer, which is correct for a single-node SQLite deployment.
+config :devsnorte_admin_bot, Oban,
+  engine: Oban.Engines.Lite,
+  repo: DevsnorteAdminBot.Repo,
+  queues: [moderation: 2, actions: 1]
+
+config :devsnorte_admin_bot, :moderation,
+  enforcement: false,
+  screen_threshold: 0.2,
+  strike_limit: 3,
+  strike_window_days: 90
+
+config :devsnorte_admin_bot, :anthropic,
+  base_url: "https://api.anthropic.com",
+  model: "claude-haiku-5-5",
+  req_options: []
+
+config :devsnorte_admin_bot, :bridge, req_options: []
+
+config :jev, model: "jev-1.14.0"
+
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.
 import_config "#{config_env()}.exs"

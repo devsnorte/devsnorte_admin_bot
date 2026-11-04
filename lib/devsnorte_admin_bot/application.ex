@@ -12,6 +12,7 @@ defmodule DevsnorteAdminBot.Application do
       DevsnorteAdminBot.Repo,
       {Ecto.Migrator,
        repos: Application.fetch_env!(:devsnorte_admin_bot, :ecto_repos), skip: skip_migrations?()},
+      {Oban, Application.fetch_env!(:devsnorte_admin_bot, Oban)},
       {DNSCluster,
        query: Application.get_env(:devsnorte_admin_bot, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: DevsnorteAdminBot.PubSub},

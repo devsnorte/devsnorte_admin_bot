@@ -26,3 +26,16 @@ config :phoenix, :plug_init_mode, :runtime
 # Sort query params output of verified routes for robust url comparisons
 config :phoenix,
   sort_verified_routes_query_params: true
+
+config :devsnorte_admin_bot, Oban, testing: :manual
+
+config :devsnorte_admin_bot, :anthropic,
+  api_key: "test",
+  req_options: [plug: {Req.Test, DevsnorteAdminBot.Moderation.Judge}, retry: false]
+
+config :devsnorte_admin_bot, :bridge,
+  url: "http://bridge.test",
+  secret: "bridge_test_secret",
+  req_options: [plug: {Req.Test, DevsnorteAdminBot.Bridge}, retry: false]
+
+config :jev, api_key: "test", req_options: [plug: {Req.Test, Jev.HTTP}], max_retries: 0
