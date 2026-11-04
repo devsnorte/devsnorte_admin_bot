@@ -128,15 +128,13 @@ defmodule Mix.Tasks.Moderation.Eval do
 
   @doc """
   For each candidate threshold: `{threshold, missed_violations, flagged_nones}`.
-  Mirrors `Screen.flagged?/1` using the recorded category and nouls.
+  Replays `Screen.flagged?/2` on the recorded category and nouls, so no new API calls.
   """
   def threshold_table(results, thresholds \\ @thresholds) do
     ok = Enum.filter(results, &is_nil(&1.error))
 
     for t <- thresholds do
-      flagged? = fn r ->
-        r.jev.category != :ok or Enum.any?(r.jev.nouls, fn {_, v} -> v >= t end)
-      end
+      flagged? = fn r -> Screen.flagged?(Map.put(r.jev.nouls, :category, r.jev.category), t) end
 
       {t, Enum.count(ok, &(&1.expected != "none" and not flagged?.(&1))),
        Enum.count(ok, &(&1.expected == "none" and flagged?.(&1)))}

@@ -34,8 +34,11 @@ defmodule DevsnorteAdminBot.Moderation.Screen do
   end
 
   @doc "True when Claude must confirm: a non-ok category or any rule above the threshold."
-  def flagged?(reply) do
-    threshold = Application.fetch_env!(:devsnorte_admin_bot, :moderation)[:screen_threshold]
+  def flagged?(reply, threshold \\ configured_threshold()) do
     reply.category != :ok or Enum.any?(@nouls, &(Map.fetch!(reply, &1) >= threshold))
+  end
+
+  defp configured_threshold do
+    Application.fetch_env!(:devsnorte_admin_bot, :moderation)[:screen_threshold]
   end
 end
