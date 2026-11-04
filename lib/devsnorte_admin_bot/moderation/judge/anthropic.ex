@@ -1,0 +1,49 @@
+defmodule DevsnorteAdminBot.Moderation.Judge.Anthropic do
+  @moduledoc "Judge adapter for the Anthropic Messages API (structured outputs)."
+  @behaviour DevsnorteAdminBot.Moderation.Judge
+
+  alias DevsnorteAdminBot.Moderation.Judge
+
+  @impl true
+  def complete(system, user, schema) do
+    settings = Judge.settings(:anthropic)
+
+    body = %{
+      model: settings[:model],
+      max_tokens: 2048,
+      system: system,
+      output_config: %{effort: "low", format: %{type: "json_schema", schema: schema}},
+      messages: [%{role: "user", content: user}]
+    }
+
+    case Req.post(req(settings), url: "/v1/messages", json: body) do
+      {:ok,
+       %Req.Response{status: 200, body: %{"stop_reason" => "end_turn", "content" => content}}} ->
+        case Enum.find(content, &(&1["type"] == "text")) do
+          %{"text" => json} -> {:ok, json}
+          nil -> {:error, :no_text_block}
+        end
+
+      {:ok, %Req.Response{status: 200, body: %{"stop_reason" => reason}}} ->
+        {:error, {:stop_reason, reason}}
+
+      {:ok, %Req.Response{status: status, body: body}} ->
+        {:error, {:http, status, body}}
+
+      {:error, exception} ->
+        {:error, exception}
+    end
+  end
+
+  # config :req_options (e.g. a test plug, retry: false) overrides these defaults.
+  defp req(settings) do
+    [
+      base_url: settings[:base_url],
+      headers: [{"x-api-key", settings[:api_key]}, {"anthropic-version", "2026-10-21"}],
+      retry: :transient,
+      receive_timeout: 60_000
+    ]
+    |> Keyword.merge(settings[:req_options])
+    |> Req.new()
+  end
+end

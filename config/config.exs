@@ -47,9 +47,12 @@ config :devsnorte_admin_bot, :moderation,
   strike_limit: 3,
   strike_window_days: 90
 
-config :devsnorte_admin_bot, :anthropic,
-  base_url: "https://api.anthropic.com",
-  model: "claude-haiku-5-5",
+config :devsnorte_admin_bot, :judge,
+  provider: :openai,
+  providers: [
+    openai: [base_url: "https://api.openai.com", model: "gpt-5.4-mini"],
+    anthropic: [base_url: "https://api.anthropic.com", model: "claude-haiku-5-5"]
+  ],
   req_options: []
 
 config :devsnorte_admin_bot, :bridge, req_options: []

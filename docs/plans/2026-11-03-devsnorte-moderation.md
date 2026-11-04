@@ -737,6 +737,7 @@ The bridge review (verified against the whatsmeow source) changed the contract; 
 - Bridge forwards only content-bearing messages (a sender-key part shares the content's message id), strips the device part from `sender_jid`, forwards edits under the original id with `"edited": true`, and sends `sender_is_admin: null` when unknown. Signed requests are replay-protected.
 - Phoenix: image/other captions are classified; edits reset non-violation messages to `pending` and re-classify; a verdict only lands if the row is still `pending` with the same text (edits mid-classification can't be overwritten); punishments for unknown-admin senders become `:review` with `verdict["review_reason"] = "admin_status_unknown"`.
 - `moderation` queue concurrency is 1 (strike-count race).
+- The judge is provider-agnostic (`Judge.OpenAI` default via the Responses API, `Judge.Anthropic`): select with `JUDGE_PROVIDER=openai|anthropic`, key in `OPENAI_API_KEY`/`ANTHROPIC_API_KEY`, optional `JUDGE_MODEL`; config key `:anthropic` became `:judge`.
 - The bridge needs Go ≥ 1.26 (whatsmeow's go.mod).
 
 Task 13 additions: a "Tentar novamente" button for `failed` actions (re-sets `pending` and re-enqueues `ActionWorker`); show `review_reason` in the review queue.

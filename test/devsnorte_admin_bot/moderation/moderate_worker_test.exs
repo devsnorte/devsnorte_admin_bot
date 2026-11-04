@@ -35,10 +35,16 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
     Req.Test.stub(Jev.HTTP, fn _conn -> flunk("Jev must not be called") end)
   end
 
+  # The default judge provider is OpenAI (Responses API shape).
   defp claude_reply(verdict) do
     %{
-      "stop_reason" => "end_turn",
-      "content" => [%{"type" => "text", "text" => Jason.encode!(verdict)}]
+      "status" => "completed",
+      "output" => [
+        %{
+          "type" => "message",
+          "content" => [%{"type" => "output_text", "text" => Jason.encode!(verdict)}]
+        }
+      ]
     }
   end
 
@@ -47,7 +53,7 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
   end
 
   defp stub_claude_flunk do
-    Req.Test.stub(Judge, fn _conn -> flunk("Claude must not be called") end)
+    Req.Test.stub(Judge, fn _conn -> flunk("Judge must not be called") end)
   end
 
   defp verdict(overrides \\ %{}) do

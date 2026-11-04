@@ -1,5 +1,13 @@
 defmodule DevsnorteAdminBot.Moderation.Judge do
-  @moduledoc "Claude confirms or rejects what Jev flagged. Returns the verdict map Policy expects."
+  @moduledoc """
+  The LLM confirms or rejects what Jev flagged. Returns the verdict map Policy expects.
+
+  The prompt, schema and verdict validation live here; the HTTP call is a provider adapter
+  (`Judge.OpenAI`, `Judge.Anthropic`) picked by `config :devsnorte_admin_bot, :judge, provider: ...`.
+  """
+
+  @callback complete(system :: String.t(), user :: String.t(), schema :: map()) ::
+              {:ok, json :: String.t()} | {:error, term()}
 
   @required ["violation", "category", "confidence", "reason_pt"]
   @categories ~w(bet piracy political conduct none)
@@ -34,40 +42,30 @@ defmodule DevsnorteAdminBot.Moderation.Judge do
   - reason_pt: uma frase curta em português explicando a decisão, para os administradores.
   """
 
+  @providers %{
+    openai: DevsnorteAdminBot.Moderation.Judge.OpenAI,
+    anthropic: DevsnorteAdminBot.Moderation.Judge.Anthropic
+  }
+
   def judge(text) do
-    body = %{
-      model: config(:model),
-      max_tokens: 2048,
-      system: @system,
-      output_config: %{effort: "low", format: %{type: "json_schema", schema: @schema}},
-      messages: [%{role: "user", content: "<mensagem>\n#{escape(text)}\n</mensagem>"}]
-    }
+    adapter = Map.fetch!(@providers, config()[:provider])
+    user = "<mensagem>\n#{escape(text)}\n</mensagem>"
 
-    case Req.post(req(), url: "/v1/messages", json: body) do
-      {:ok,
-       %Req.Response{status: 200, body: %{"stop_reason" => "end_turn", "content" => content}}} ->
-        content |> Enum.find(&(&1["type"] == "text")) |> decode()
-
-      {:ok, %Req.Response{status: 200, body: %{"stop_reason" => reason}}} ->
-        {:error, {:stop_reason, reason}}
-
-      {:ok, %Req.Response{status: status, body: body}} ->
-        {:error, {:http, status, body}}
-
-      {:error, exception} ->
-        {:error, exception}
-    end
-  end
-
-  defp escape(text), do: text |> String.replace("<", "‹") |> String.replace(">", "›")
-
-  defp decode(%{"text" => json}) do
-    with {:ok, verdict} <- Jason.decode(json) do
+    with {:ok, json} <- adapter.complete(@system, user, @schema),
+         {:ok, verdict} <- Jason.decode(json) do
       validate(verdict)
     end
   end
 
-  defp decode(nil), do: {:error, :no_text_block}
+  @doc "Settings of one provider (base_url, model, api_key) plus the shared `:req_options`."
+  def settings(provider) do
+    config = config()
+    Keyword.put(Keyword.fetch!(config[:providers], provider), :req_options, config[:req_options])
+  end
+
+  defp config, do: Application.fetch_env!(:devsnorte_admin_bot, :judge)
+
+  defp escape(text), do: text |> String.replace("<", "‹") |> String.replace(">", "›")
 
   defp validate(
          %{
@@ -82,17 +80,4 @@ defmodule DevsnorteAdminBot.Moderation.Judge do
        do: {:ok, verdict}
 
   defp validate(verdict), do: {:error, {:invalid_verdict, verdict}}
-  # config :req_options (e.g. a test plug, retry: false) overrides these defaults.
-  defp req do
-    [
-      base_url: config(:base_url),
-      headers: [{"x-api-key", config(:api_key)}, {"anthropic-version", "2026-10-21"}],
-      retry: :transient,
-      receive_timeout: 60_000
-    ]
-    |> Keyword.merge(config(:req_options))
-    |> Req.new()
-  end
-
-  defp config(key), do: Application.fetch_env!(:devsnorte_admin_bot, :anthropic)[key]
 end

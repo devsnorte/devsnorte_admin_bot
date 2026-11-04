@@ -10,7 +10,7 @@ All commands run on deployment-host from `~/devsnorte-admin-bot/deploy` unless s
 
 - A dedicated WhatsApp number, with WhatsApp installed on a phone you can hold during step 3.
 - The admins' e-mail addresses (Cloudflare Access one-time PIN is sent there).
-- Keys: `TYPESAFE_API_KEY`, `ANTHROPIC_API_KEY`.
+- Keys: `TYPESAFE_API_KEY`, `OPENAI_API_KEY` (or `ANTHROPIC_API_KEY` with `JUDGE_PROVIDER=anthropic`; optional `JUDGE_MODEL`).
 - Hostname, e.g. `moderacao.example.com` (placeholder below as `<host>`).
 - A TEST WhatsApp group where the dedicated number is admin, plus one consenting test account in it.
 
@@ -24,7 +24,7 @@ cd deploy
 cp .env.example .env && chmod 600 .env
 openssl rand -hex 32        # -> BRIDGE_SECRET
 openssl rand -base64 48     # -> SECRET_KEY_BASE
-$EDITOR .env                # set PHX_HOST, TYPESAFE_API_KEY, ANTHROPIC_API_KEY; leave ENFORCEMENT=off, WATCH_GROUPS and CF_ACCESS_AUD empty for now
+$EDITOR .env                # set PHX_HOST, TYPESAFE_API_KEY, OPENAI_API_KEY (judge; see JUDGE_PROVIDER/JUDGE_MODEL); leave ENFORCEMENT=off, WATCH_GROUPS and CF_ACCESS_AUD empty for now
 ```
 
 Check port 8097 is free: `ss -ltn | grep 8097` must print nothing. If taken, change the left side of `127.0.0.1:8097:4000` in `docker-compose.yml` (and the ingress rule in step 6).

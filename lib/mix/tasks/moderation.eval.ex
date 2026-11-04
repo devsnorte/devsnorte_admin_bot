@@ -6,8 +6,8 @@ defmodule Mix.Tasks.Moderation.Eval do
   flagged, the Claude judge, then prints a table, a summary and a threshold table
   to help choose `:moderation, :screen_threshold`.
 
-  **This calls paid APIs** (TypeSafe Jev and Anthropic) and needs
-  `TYPESAFE_API_KEY` and `ANTHROPIC_API_KEY` in the environment.
+  **This calls paid APIs** (TypeSafe Jev and the judge LLM) and needs
+  `TYPESAFE_API_KEY` and the judge provider key (`OPENAI_API_KEY`, or `ANTHROPIC_API_KEY` with `JUDGE_PROVIDER=anthropic`) in the environment.
 
       mix moderation.eval
   """
@@ -38,7 +38,8 @@ defmodule Mix.Tasks.Moderation.Eval do
     missing =
       [
         {"TYPESAFE_API_KEY", Application.get_env(:jev, :api_key)},
-        {"ANTHROPIC_API_KEY", Application.get_env(:devsnorte_admin_bot, :anthropic)[:api_key]}
+        {"OPENAI_API_KEY or ANTHROPIC_API_KEY (per JUDGE_PROVIDER)",
+         Judge.settings(Application.fetch_env!(:devsnorte_admin_bot, :judge)[:provider])[:api_key]}
       ]
       |> Enum.filter(fn {_, value} -> value in [nil, ""] end)
       |> Enum.map(&elem(&1, 0))

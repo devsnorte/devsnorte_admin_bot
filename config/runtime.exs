@@ -27,7 +27,25 @@ config :devsnorte_admin_bot, DevsnorteAdminBotWeb.Endpoint,
 if config_env() != :test do
   config :devsnorte_admin_bot, :moderation, enforcement: System.get_env("ENFORCEMENT") == "on"
 
-  config :devsnorte_admin_bot, :anthropic, api_key: System.get_env("ANTHROPIC_API_KEY")
+  judge_provider =
+    case System.get_env("JUDGE_PROVIDER", "openai") do
+      "openai" -> :openai
+      "anthropic" -> :anthropic
+      other -> raise "JUDGE_PROVIDER must be \"openai\" or \"anthropic\", got: #{inspect(other)}"
+    end
+
+  judge_model = System.get_env("JUDGE_MODEL")
+
+  config :devsnorte_admin_bot, :judge,
+    provider: judge_provider,
+    providers: [
+      openai: [api_key: System.get_env("OPENAI_API_KEY")],
+      anthropic: [api_key: System.get_env("ANTHROPIC_API_KEY")]
+    ]
+
+  if judge_model do
+    config :devsnorte_admin_bot, :judge, providers: [{judge_provider, [model: judge_model]}]
+  end
 
   config :devsnorte_admin_bot, :bridge,
     url: System.get_env("BRIDGE_URL", "http://localhost:8090"),

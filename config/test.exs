@@ -29,8 +29,8 @@ config :phoenix,
 
 config :devsnorte_admin_bot, Oban, testing: :manual
 
-config :devsnorte_admin_bot, :anthropic,
-  api_key: "test",
+config :devsnorte_admin_bot, :judge,
+  providers: [openai: [api_key: "test"], anthropic: [api_key: "test"]],
   req_options: [plug: {Req.Test, DevsnorteAdminBot.Moderation.Judge}, retry: false]
 
 config :devsnorte_admin_bot, :bridge,
