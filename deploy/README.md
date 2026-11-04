@@ -1,0 +1,142 @@
+# Deploy runbook (deployment-host)
+
+Two containers: `app` (Phoenix + SQLite + Oban) and `bridge` (Go, whatsmeow). Only `app` is published, on `127.0.0.1:8097`, and reached through the Cloudflare tunnel behind Cloudflare Access.
+
+> **WARNING: unofficial WhatsApp client.** The bridge uses whatsmeow (WhatsApp Web protocol), not the official API. It violates WhatsApp's Terms of Service and Meta can ban the number at any time. Use a **dedicated number only**, never a personal one. That number must be **admin** in every watched group.
+
+All commands run on deployment-host from `~/devsnorte-admin-bot/deploy` unless stated otherwise.
+
+## 0. Prerequisites
+
+- A dedicated WhatsApp number, with WhatsApp installed on a phone you can hold during step 3.
+- The admins' e-mail addresses (Cloudflare Access one-time PIN is sent there).
+- Keys: `TYPESAFE_API_KEY`, `ANTHROPIC_API_KEY`.
+- Hostname, e.g. `moderacao.example.com` (placeholder below as `<host>`).
+- A TEST WhatsApp group where the dedicated number is admin, plus one consenting test account in it.
+
+## 1. Copy the repo and create `.env`
+
+```bash
+git clone <repo-url> ~/devsnorte-admin-bot      # or: rsync -a ./ deployment-host:~/devsnorte-admin-bot/
+cd ~/devsnorte-admin-bot
+git checkout feature/moderation-v1                       # until merged
+cd deploy
+cp .env.example .env && chmod 600 .env
+openssl rand -hex 32        # -> BRIDGE_SECRET
+openssl rand -base64 48     # -> SECRET_KEY_BASE
+$EDITOR .env                # set PHX_HOST, TYPESAFE_API_KEY, ANTHROPIC_API_KEY; leave ENFORCEMENT=off, WATCH_GROUPS and CF_ACCESS_AUD empty for now
+```
+
+Check port 8097 is free: `ss -ltn | grep 8097` must print nothing. If taken, change the left side of `127.0.0.1:8097:4000` in `docker-compose.yml` (and the ingress rule in step 6).
+
+Success: `ls -l .env` shows `-rw-------`.
+
+## 2. Build
+
+```bash
+docker compose build
+```
+
+Success: both `app` and `bridge` finish with `Built`/`naming to ...`. The server is x86_64, so build it there, not on the Mac.
+
+## 3. Link the WhatsApp number
+
+```bash
+docker compose run --rm bridge link
+```
+
+A QR appears in the terminal. On the dedicated number's phone: WhatsApp > Aparelhos conectados > Conectar um aparelho, scan it.
+
+Success: the command exits 0 after printing a paired message. Running it again exits immediately ("already linked"). The session lives in the `bridge-data` volume.
+
+## 4. Find the group JIDs
+
+```bash
+docker compose run --rm bridge groups
+```
+
+Output is `JID<TAB>name<TAB>participants<TAB>bot_is_admin`. Pick the JID (`120363...@g.us`) of the **TEST group first**; `bot_is_admin` must be `true`. Put it in `.env`:
+
+```
+WATCH_GROUPS=120363XXXXXXXXXXXX@g.us
+```
+
+(Comma-separated for several.) Do not add the real Devs Norte group yet.
+
+## 5. Start the stack
+
+```bash
+docker compose up -d
+docker compose ps
+curl -fsS http://127.0.0.1:8097/healthz
+```
+
+Success: `app` is `healthy`, `bridge` is `Up`, and curl prints `ok`. If `bridge` is not started, `docker compose logs app` (it waits for `app` to be healthy). The app runs migrations on boot.
+
+## 6. Cloudflare Access, then DNS and tunnel
+
+Order matters: create the Access application **before** DNS, otherwise the host is briefly public.
+
+1. Zero Trust dashboard > Access controls > Applications > Add an application > Self-hosted. Domain `<host>`. Policy: Allow, include the admins' e-mails. Login method: One-time PIN. Save.
+2. Open the application > Overview, copy the **Application Audience (AUD) tag** into `.env` as `CF_ACCESS_AUD`, then `docker compose up -d app`.
+3. Route DNS. `--config` is mandatory: without it `route dns` ignores the tunnel name and picks the wrong tunnel.
+   ```bash
+   cloudflared --config ~/.cloudflared/config.yml tunnel route dns --overwrite-dns example-tunnel <host>
+   ```
+   Success: the printed tunnel id is the **example-tunnel** tunnel's (compare with `cloudflared --config ~/.cloudflared/config.yml tunnel list`). If not, stop and fix it.
+4. Add the ingress rule to `~/.cloudflared/config.yml`, above the catch-all `http_status:404` entry:
+   ```yaml
+   - hostname: <host>
+     service: http://127.0.0.1:8097
+   ```
+5. Validate (the `--config` flag goes BEFORE `tunnel`):
+   ```bash
+   cloudflared --config ~/.cloudflared/config.yml tunnel ingress validate
+   ```
+   Success: `OK`.
+6. Restart cloudflared. It dies on SIGHUP, so restart it as root via nsenter:
+   ```bash
+   docker run --rm --privileged --pid=host alpine nsenter -t 1 -m -u -i -n -p -- systemctl restart cloudflared
+   ```
+7. Open `https://<host>` in a browser. Success: Access asks for your e-mail, sends a PIN, then the dashboard loads. A non-listed e-mail must be refused.
+
+## 7. Smoke test (ENFORCEMENT=off, TEST group)
+
+In the test group post: a betting message (e.g. a "bet"/"jogo do tigre" promo), a political joke, and a normal message.
+
+Success: the dashboard (Activity) shows the three outcomes with their classifications and every action as **skipped**; nothing is deleted or removed. If nothing arrives: `docker compose logs -f bridge app`.
+
+## 8. Enforcement test (TEST group, consenting account)
+
+```bash
+$EDITOR .env            # ENFORCEMENT=on
+docker compose up -d app
+```
+
+From the test account, post the bet message. Success: the message is deleted and the account removed from the group (dashboard shows the actions as done). Then restore `ENFORCEMENT=off` and `docker compose up -d app`.
+
+## 9. Go live gradually
+
+1. Add the real group JID to `WATCH_GROUPS` (comma-separated), `docker compose up -d bridge`.
+2. Keep `ENFORCEMENT=off` for one week. Review false positives on the dashboard; tune `screen_threshold` (`config/config.exs`) and the prompts; rebuild (`docker compose build app && docker compose up -d app`).
+3. Set `ENFORCEMENT=on`, `docker compose up -d app`.
+
+## Operations
+
+- **Logs:** `docker compose logs -f bridge`, `docker compose logs -f app`.
+- **Status:** `docker compose ps`; bridge liveness (from inside the network only): `docker compose exec app curl -fsS http://bridge:8090/health` returns `{"connected":true,"logged_in":true}`. `logged_in:false` means logged out.
+- **Re-link after logout** (phone removed the device, or ban recovery): `docker compose stop bridge && docker compose run --rm bridge link && docker compose up -d bridge`. If link claims already linked but `logged_in:false`, remove the session: `docker compose run --rm --entrypoint rm bridge /data/wa.db` and link again.
+- **Backups:** two volumes, `app-data` (moderation DB) and `bridge-data` (WhatsApp session; losing it only requires re-linking). Online SQLite backup of the app DB:
+  ```bash
+  docker compose exec app sh -c 'ls /data'   # confirm file name
+  docker run --rm -v deploy_app-data:/data -v "$PWD":/backup alpine sh -c 'apk add -q sqlite && sqlite3 /data/devsnorte_admin_bot.db ".backup /backup/app-$(date +%F).db"'
+  ```
+  Or stop the app and copy the volume: `docker compose stop app`, `docker run --rm -v deploy_app-data:/data -v "$PWD":/backup alpine tar czf /backup/app-data.tgz -C /data .`, `docker compose start app`. (Volume names are prefixed with the compose project, check `docker volume ls`.) Keep backups out of git.
+- **Update:**
+  ```bash
+  cd ~/devsnorte-admin-bot && git pull
+  cd deploy && docker compose build && docker compose up -d
+  ```
+  Migrations run on app boot. Verify with `docker compose ps` and `curl -fsS http://127.0.0.1:8097/healthz`.
+- **Rollback:** `git checkout <previous-sha>`, `cd deploy && docker compose build && docker compose up -d`. Migrations are not reversed automatically; if the bad release added one, restore the pre-update `app-data` backup first (take one before every update).
+- **Emergency stop of enforcement:** set `ENFORCEMENT=off` in `.env`, `docker compose up -d app`. To stop everything: `docker compose stop`.

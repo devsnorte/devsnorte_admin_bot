@@ -53,6 +53,9 @@ defmodule DevsnorteAdminBotWeb.Endpoint do
     plug Phoenix.Ecto.CheckRepoStatus, otp_app: :devsnorte_admin_bot
   end
 
+  # Before RequestId/Telemetry so the container probe does not flood the logs.
+  plug DevsnorteAdminBotWeb.HealthPlug
+
   plug Plug.RequestId
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
 

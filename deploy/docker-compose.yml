@@ -1,0 +1,43 @@
+# Run from this directory: docker compose ...  (expects ./.env, see .env.example)
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    env_file: .env
+    environment:
+      DATABASE_PATH: /data/devsnorte_admin_bot.db
+      PHX_SERVER: "true"
+      BRIDGE_URL: http://bridge:8090
+    volumes:
+      - app-data:/data
+    # Loopback only: reachable through the Cloudflare tunnel, never straight from the LAN.
+    ports:
+      - "127.0.0.1:8097:4000"
+    healthcheck:
+      # 127.0.0.1, not localhost (resolves to ::1 first inside containers).
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:4000/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+  bridge:
+    build: ../bridge
+    env_file: .env
+    environment:
+      PHOENIX_URL: http://app:4000
+      LISTEN_ADDR: ":8090"
+      DB_PATH: /data/wa.db
+    volumes:
+      - bridge-data:/data
+    # No published ports: the action API must stay on the internal network.
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  app-data:
+  bridge-data:
