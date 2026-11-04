@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="csrf-token" content={get_csrf_token()} />
+    <title>Devs Norte · Moderação</title>
+    <link rel="stylesheet" href={~p"/app.css"} />
+    <script src="/vendor/phoenix/phoenix.min.js">
+    </script>
+    <script src="/vendor/phoenix_live_view/phoenix_live_view.min.js">
+    </script>
+    <script>
+      let csrf = document.querySelector("meta[name='csrf-token']").getAttribute("content");
+      let liveSocket = new LiveView.LiveSocket("/live", Phoenix.Socket, {params: {_csrf_token: csrf}});
+      liveSocket.connect();
+      window.liveSocket = liveSocket;
+    </script>
+  </head>
+  <body>
+    {@inner_content}
+  </body>
+</html>

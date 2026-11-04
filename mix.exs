@@ -53,7 +53,8 @@ defmodule DevsnorteAdminBot.MixProject do
       {:jev, "~> 0.2.3"},
       {:phoenix_live_view, "~> 1.1"},
       {:phoenix_html, "~> 4.2"},
-      {:jose, "~> 1.11"}
+      {:jose, "~> 1.11"},
+      {:lazy_html, ">= 0.1.0", only: :test}
     ]
   end
 
