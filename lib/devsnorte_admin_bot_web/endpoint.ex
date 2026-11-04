@@ -37,6 +37,9 @@ defmodule DevsnorteAdminBotWeb.Endpoint do
   plug Plug.RequestId
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
 
+  # Must precede Plug.Parsers: the bridge HMAC covers the raw body, which the parsers consume.
+  plug DevsnorteAdminBotWeb.BridgePlug
+
   plug Plug.Parsers,
     parsers: [:urlencoded, :multipart, :json],
     pass: ["*/*"],
