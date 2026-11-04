@@ -172,33 +172,57 @@ defmodule DevsnorteAdminBot.Moderation do
   @doc """
   Sets a terminal status on a message (optionally storing the Jev `screen:` reply) and
   broadcasts the change.
-  """
-  @spec finish(%Message{}, atom(), keyword()) :: {:ok, %Message{}} | {:error, Ecto.Changeset.t()}
-  def finish(%Message{} = message, status, extra \\ []) do
-    changes = [status: status] ++ screen_change(extra[:screen])
 
-    with {:ok, message} <- message |> Ecto.Changeset.change(changes) |> Repo.update() do
-      broadcast_changed()
-      {:ok, message}
+  The write is a compare-and-set against the message as it was classified (see
+  `guarded_update/2`). Returns `{:ok, :stale}` and writes nothing when an edit landed
+  meanwhile: the edit already enqueued a fresh job for the new text.
+  """
+  @spec finish(%Message{}, atom(), keyword()) :: {:ok, %Message{} | :stale}
+  def finish(%Message{} = message, status, extra \\ []) do
+    case guarded_update(message, [status: status] ++ screen_change(extra[:screen])) do
+      {:ok, message} ->
+        broadcast_changed()
+        {:ok, message}
+
+      {:error, :stale} ->
+        {:ok, :stale}
     end
   end
+
+  # Compare-and-set: applies only if the row is still :pending with the text that was
+  # classified. An edit resets status to :pending but changes the text, so the text check is
+  # what catches it (and the status check catches any other concurrent resolution).
+  defp guarded_update(%Message{} = message, changes) do
+    query =
+      from(m in Message, where: m.id == ^message.id and m.status == :pending)
+      |> same_text(message.text)
+
+    case Repo.update_all(query, set: changes ++ [updated_at: DateTime.utc_now(:second)]) do
+      {1, _} -> {:ok, struct(message, changes)}
+      {0, _} -> {:error, :stale}
+    end
+  end
+
+  defp same_text(query, nil), do: from(m in query, where: is_nil(m.text))
+  defp same_text(query, text), do: from(m in query, where: m.text == ^text)
 
   @doc """
   Turns a Claude verdict into a stored outcome. `Policy.decide/2` is the only decision maker.
 
   One transaction: strike count, message update, infringement, actions and their
   `ActionWorker` jobs, so the jobs exist only if the transaction commits.
-  Returns `{:ok, outcome}`.
+  Returns `{:ok, outcome}`, or `{:ok, :stale}` (everything rolled back) when the message was
+  edited since it was classified.
   """
   @spec apply_verdict(%Message{}, map(), map(), String.t()) ::
-          {:ok, Policy.outcome()} | {:error, term()}
+          {:ok, Policy.outcome() | :stale} | {:error, term()}
   def apply_verdict(%Message{} = message, screen, verdict, actor) do
     Multi.new()
     |> Multi.run(:decision, fn _repo, _changes ->
       {:ok, decide(message, verdict, active_strike_count(message.member_id))}
     end)
-    |> Multi.update(:message, fn %{decision: {outcome, verdict}} ->
-      Ecto.Changeset.change(
+    |> Multi.run(:message, fn _repo, %{decision: {outcome, verdict}} ->
+      guarded_update(
         message,
         [status: outcome_status(outcome), verdict: verdict] ++ screen_change(screen)
       )
@@ -214,6 +238,9 @@ defmodule DevsnorteAdminBot.Moderation do
       {:ok, %{decision: {outcome, _verdict}}} ->
         broadcast_changed()
         {:ok, outcome}
+
+      {:error, :message, :stale, _changes} ->
+        {:ok, :stale}
 
       {:error, _step, reason, _changes} ->
         {:error, reason}

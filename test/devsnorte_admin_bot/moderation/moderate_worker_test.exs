@@ -35,13 +35,15 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
     Req.Test.stub(Jev.HTTP, fn _conn -> flunk("Jev must not be called") end)
   end
 
+  defp claude_reply(verdict) do
+    %{
+      "stop_reason" => "end_turn",
+      "content" => [%{"type" => "text", "text" => Jason.encode!(verdict)}]
+    }
+  end
+
   defp stub_claude(verdict) do
-    Req.Test.stub(Judge, fn conn ->
-      Req.Test.json(conn, %{
-        "stop_reason" => "end_turn",
-        "content" => [%{"type" => "text", "text" => Jason.encode!(verdict)}]
-      })
-    end)
+    Req.Test.stub(Judge, &Req.Test.json(&1, claude_reply(verdict)))
   end
 
   defp stub_claude_flunk do
@@ -218,6 +220,71 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
 
       assert :ok = run(id)
       assert message(id).status == :ok
+    end
+  end
+
+  describe "edit landing mid-classification" do
+    defp edit_attrs(id, text) do
+      %{
+        "id" => id,
+        "group_jid" => "120363@g.us",
+        "sender_jid" => "123456@lid",
+        "sender_is_admin" => false,
+        "kind" => "text",
+        "text" => text,
+        "sent_at" => "2026-11-03T12:05:00Z",
+        "edited" => true
+      }
+    end
+
+    test "a verdict for the old text is discarded; the edit's job classifies the new text" do
+      id = ingest()
+      stub_jev(@flagged)
+
+      Req.Test.stub(Judge, fn conn ->
+        # The edit arrives while Claude is judging the original text.
+        {:ok, :edited} = Moderation.ingest(edit_attrs(id, "bom dia"))
+        Req.Test.json(conn, claude_reply(verdict()))
+      end)
+
+      assert :ok = run(id)
+      m = message(id)
+      assert m.status == :pending
+      assert m.text == "bom dia"
+      assert Repo.all(Infringement) == []
+      assert Repo.all(Action) == []
+      refute_enqueued(worker: ActionWorker)
+      assert length(all_enqueued(worker: ModerateWorker)) == 2
+
+      stub_jev([category: :ok] ++ @low)
+      stub_claude_flunk()
+      assert :ok = run(id)
+      assert message(id).status == :ok
+    end
+
+    test "finish/3 on a stale message is a no-op returning :stale" do
+      id = ingest()
+      stale = message(id)
+      {:ok, :edited} = Moderation.ingest(edit_attrs(id, "outro texto"))
+
+      assert {:ok, :stale} = Moderation.finish(stale, :ok)
+      assert message(id).status == :pending
+    end
+
+    test "apply_verdict with a stale struct returns :stale and writes nothing" do
+      id = ingest()
+      stale = message(id)
+      {:ok, :edited} = Moderation.ingest(edit_attrs(id, "outro texto"))
+
+      assert {:ok, :stale} = Moderation.apply_verdict(stale, %{}, verdict(), "bot")
+      assert message(id).status == :pending
+      assert Repo.all(Infringement) == []
+      assert Repo.all(Action) == []
+    end
+
+    test "a nil text compares correctly" do
+      id = ingest(%{"kind" => "image", "text" => nil})
+      assert {:ok, %Message{status: :skipped}} = Moderation.finish(message(id), :skipped)
     end
   end
 
