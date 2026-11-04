@@ -72,16 +72,16 @@ defmodule DevsnorteAdminBot.Moderation.Judge do
 
   defp validate(other), do: {:error, {:invalid_verdict, other}}
 
-  # Later duplicate keys win in Req.new/1, so config :req_options (e.g. retry: false in test) overrides these defaults.
+  # config :req_options (e.g. a test plug, retry: false) overrides these defaults.
   defp req do
-    Req.new(
-      [
-        base_url: config(:base_url),
-        headers: [{"x-api-key", config(:api_key)}, {"anthropic-version", "2026-10-21"}],
-        retry: :transient,
-        receive_timeout: 60_000
-      ] ++ config(:req_options)
-    )
+    [
+      base_url: config(:base_url),
+      headers: [{"x-api-key", config(:api_key)}, {"anthropic-version", "2026-10-21"}],
+      retry: :transient,
+      receive_timeout: 60_000
+    ]
+    |> Keyword.merge(config(:req_options))
+    |> Req.new()
   end
 
   defp config(key), do: Application.fetch_env!(:devsnorte_admin_bot, :anthropic)[key]
