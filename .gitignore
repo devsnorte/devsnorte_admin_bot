@@ -35,3 +35,6 @@ devsnorte_admin_bot-*.tar
 
 # Agent worktrees
 /.claude/worktrees/
+
+# Claude Code hook activity logs
+/.claude-memory/
