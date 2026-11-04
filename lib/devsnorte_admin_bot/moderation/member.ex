@@ -10,6 +10,8 @@ defmodule DevsnorteAdminBot.Moderation.Member do
     field :name, :string
     field :status, Ecto.Enum, values: [:active, :removed], default: :active
     field :removed_at, :utc_datetime
+    field :active_strikes, :integer, virtual: true
+    field :total_strikes, :integer, virtual: true
 
     has_many :messages, Message
     has_many :infringements, Infringement

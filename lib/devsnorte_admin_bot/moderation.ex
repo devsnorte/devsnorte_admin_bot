@@ -5,6 +5,8 @@ defmodule DevsnorteAdminBot.Moderation do
 
   import Ecto.Query, only: [from: 2]
 
+  require Logger
+
   alias Ecto.Multi
 
   alias DevsnorteAdminBot.Moderation.{
@@ -218,8 +220,16 @@ defmodule DevsnorteAdminBot.Moderation do
           {:ok, Policy.outcome() | :stale} | {:error, term()}
   def apply_verdict(%Message{} = message, screen, verdict, actor) do
     Multi.new()
+    |> verdict_steps(message, screen, verdict, actor, true)
+    |> run_verdict()
+  end
+
+  # `downgrade?` is false only for a review an admin confirmed: the unknown-admin downgrade
+  # exists to ask a human, and the human has answered.
+  defp verdict_steps(multi, message, screen, verdict, actor, downgrade?) do
+    multi
     |> Multi.run(:decision, fn _repo, _changes ->
-      {:ok, decide(message, verdict, active_strike_count(message.member_id))}
+      {:ok, decide(message, verdict, active_strike_count(message.member_id), downgrade?)}
     end)
     |> Multi.run(:message, fn _repo, %{decision: {outcome, verdict}} ->
       guarded_update(
@@ -233,8 +243,10 @@ defmodule DevsnorteAdminBot.Moderation do
     |> Multi.run(:actions, fn _repo, %{decision: {outcome, _verdict}} ->
       insert_actions(outcome, message, actor)
     end)
-    |> Repo.transaction()
-    |> case do
+  end
+
+  defp run_verdict(multi) do
+    case Repo.transaction(multi) do
       {:ok, %{decision: {outcome, _verdict}}} ->
         broadcast_changed()
         {:ok, outcome}
@@ -249,7 +261,7 @@ defmodule DevsnorteAdminBot.Moderation do
 
   # Policy stays pure. If we cannot tell whether the sender is an admin, a punishing outcome
   # becomes :review (a human decides) and the verdict records why.
-  defp decide(%Message{sender_is_admin: nil}, verdict, strikes) do
+  defp decide(%Message{sender_is_admin: nil}, verdict, strikes, true) do
     case Policy.decide(verdict, strikes) do
       outcome when outcome in [:strike, :strike_and_ban, :ban] ->
         {:review, Map.put(verdict, "review_reason", "admin_status_unknown")}
@@ -259,10 +271,11 @@ defmodule DevsnorteAdminBot.Moderation do
     end
   end
 
-  defp decide(_message, verdict, strikes), do: {Policy.decide(verdict, strikes), verdict}
+  defp decide(_message, verdict, strikes, _downgrade?),
+    do: {Policy.decide(verdict, strikes), verdict}
 
   defp active_strike_count(member_id) do
-    cutoff = DateTime.add(DateTime.utc_now(:second), -Policy.strike_window_days(), :day)
+    cutoff = strike_cutoff()
 
     Repo.aggregate(
       from(i in Infringement,
@@ -314,6 +327,236 @@ defmodule DevsnorteAdminBot.Moderation do
         {:error, reason} -> {:halt, {:error, reason}}
       end
     end)
+  end
+
+  ## Dashboard
+
+  @doc "Subscribes the caller to `{:moderation, :changed}` broadcasts."
+  def subscribe, do: Phoenix.PubSub.subscribe(@pubsub, @topic)
+
+  @doc "Members with `active_strikes` (in the strike window) and `total_strikes`, voided excluded."
+  def list_members do
+    counts = from(i in Infringement, where: is_nil(i.voided_at), group_by: i.member_id)
+
+    active =
+      from(i in counts,
+        where: i.inserted_at >= ^strike_cutoff(),
+        select: %{member_id: i.member_id, n: count(i.id)}
+      )
+
+    total = from(i in counts, select: %{member_id: i.member_id, n: count(i.id)})
+
+    Repo.all(
+      from(m in Member,
+        left_join: a in subquery(active),
+        on: a.member_id == m.id,
+        left_join: t in subquery(total),
+        on: t.member_id == m.id,
+        order_by: [desc: coalesce(a.n, 0), desc: coalesce(t.n, 0), asc: m.name],
+        select_merge: %{active_strikes: coalesce(a.n, 0), total_strikes: coalesce(t.n, 0)}
+      )
+    )
+  end
+
+  @doc "A member with infringements, messages (last 50) and actions, each newest first."
+  def get_member!(id) do
+    infringements =
+      from(i in Infringement, order_by: [desc: i.inserted_at, desc: i.id], preload: :message)
+
+    messages = from(m in Message, order_by: [desc: m.sent_at, desc: m.inserted_at], limit: 50)
+    actions = from(a in Action, order_by: [desc: a.inserted_at, desc: a.id])
+
+    Member
+    |> Repo.get!(id)
+    |> Repo.preload(infringements: infringements, messages: messages, actions: actions)
+  end
+
+  def review_count, do: Repo.aggregate(from(m in Message, where: m.status == :review), :count)
+
+  def list_review do
+    Repo.all(
+      from(m in Message,
+        where: m.status == :review,
+        order_by: [desc: m.sent_at, desc: m.inserted_at],
+        preload: :member
+      )
+    )
+  end
+
+  def list_actions(limit \\ 200) do
+    Repo.all(
+      from(a in Action,
+        order_by: [desc: a.inserted_at, desc: a.id],
+        limit: ^limit,
+        preload: :member
+      )
+    )
+  end
+
+  defp strike_cutoff,
+    do: DateTime.add(DateTime.utc_now(:second), -Policy.strike_window_days(), :day)
+
+  @doc "Annuls a strike. `{:error, :already_voided | :not_found}` otherwise."
+  def void_infringement(id, actor) do
+    query = from(i in Infringement, where: i.id == ^id and is_nil(i.voided_at))
+    now = DateTime.utc_now(:second)
+
+    case Repo.update_all(query, set: [voided_at: now, voided_by: actor, updated_at: now]) do
+      {1, _} ->
+        broadcast_changed()
+        :ok
+
+      {0, _} ->
+        if Repo.get(Infringement, id), do: {:error, :already_voided}, else: {:error, :not_found}
+    end
+  end
+
+  @doc """
+  Queues removal of a member from the group of their latest message. Refuses
+  (`:not_found | :already_removed | :ban_pending | :no_messages`) rather than double-banning.
+  """
+  def ban_member(member_id, actor) do
+    Multi.new()
+    |> Multi.run(:group_jid, fn _repo, _changes -> ban_target(member_id) end)
+    |> Multi.insert(:action, fn %{group_jid: group_jid} ->
+      %Action{
+        kind: :remove_member,
+        group_jid: group_jid,
+        member_id: member_id,
+        created_by: actor
+      }
+    end)
+    |> Multi.run(:job, fn _repo, %{action: action} ->
+      Oban.insert(ActionWorker.new(%{action_id: action.id}))
+    end)
+    |> Repo.transaction()
+    |> case do
+      {:ok, %{action: action}} ->
+        broadcast_changed()
+        {:ok, action}
+
+      {:error, _step, reason, _changes} ->
+        {:error, reason}
+    end
+  end
+
+  defp ban_target(member_id) do
+    case Repo.get(Member, member_id) do
+      nil -> {:error, :not_found}
+      %Member{status: :removed} -> {:error, :already_removed}
+      %Member{} -> ban_group(member_id)
+    end
+  end
+
+  defp ban_group(member_id) do
+    pending =
+      from(a in Action,
+        where: a.member_id == ^member_id and a.kind == :remove_member and a.status == :pending
+      )
+
+    last_group =
+      from(m in Message,
+        where: m.member_id == ^member_id,
+        order_by: [desc: m.sent_at, desc: m.inserted_at],
+        limit: 1,
+        select: m.group_jid
+      )
+
+    cond do
+      Repo.exists?(pending) -> {:error, :ban_pending}
+      group_jid = Repo.one(last_group) -> {:ok, group_jid}
+      true -> {:error, :no_messages}
+    end
+  end
+
+  @doc """
+  An admin confirms a `:review` message: it is re-resolved as a high-confidence verdict with
+  Claude's category, and the unknown-admin downgrade is skipped (the admin is the answer to
+  that question). `{:error, :not_in_review | :no_category | :not_found}` otherwise.
+  """
+  def confirm_review(message_id, actor) do
+    case Repo.get(Message, message_id) do
+      nil ->
+        {:error, :not_found}
+
+      %Message{status: :review, verdict: %{"category" => category} = verdict} = message
+      when category != "none" ->
+        confirmed =
+          verdict
+          |> Map.delete("review_reason")
+          |> Map.merge(%{"violation" => true, "confidence" => "high", "confirmed_by" => actor})
+
+        Multi.new()
+        |> Multi.run(:reopen, fn _repo, _changes -> reopen(message) end)
+        |> verdict_steps(%{message | status: :pending}, nil, confirmed, actor, false)
+        |> run_verdict()
+
+      %Message{status: :review} ->
+        {:error, :no_category}
+
+      %Message{} ->
+        {:error, :not_in_review}
+    end
+  end
+
+  defp reopen(message) do
+    query = from(m in Message, where: m.id == ^message.id and m.status == :review)
+
+    case Repo.update_all(query, set: [status: :pending]) do
+      {1, _} -> {:ok, :reopened}
+      {0, _} -> {:error, :not_in_review}
+    end
+  end
+
+  @doc "An admin rules a `:review` message harmless; who is recorded in the verdict."
+  def dismiss_review(message_id, actor) do
+    case Repo.get(Message, message_id) do
+      nil ->
+        {:error, :not_found}
+
+      %Message{status: :review} = message ->
+        verdict = Map.put(message.verdict || %{}, "dismissed_by", actor)
+        query = from(m in Message, where: m.id == ^message.id and m.status == :review)
+        changes = [status: :ok, verdict: verdict, updated_at: DateTime.utc_now(:second)]
+
+        case Repo.update_all(query, set: changes) do
+          {1, _} ->
+            broadcast_changed()
+            :ok
+
+          {0, _} ->
+            {:error, :not_in_review}
+        end
+
+      %Message{} ->
+        {:error, :not_in_review}
+    end
+  end
+
+  @doc "Requeues a `:failed` action. `{:error, :not_failed}` for any other status."
+  def retry_action(action_id, actor) do
+    query = from(a in Action, where: a.id == ^action_id and a.status == :failed)
+
+    Multi.new()
+    |> Multi.run(:reset, fn _repo, _changes ->
+      case Repo.update_all(query, set: [status: :pending, error: nil]) do
+        {1, _} -> {:ok, :reset}
+        {0, _} -> {:error, :not_failed}
+      end
+    end)
+    |> Multi.run(:job, fn _repo, _changes ->
+      Oban.insert(ActionWorker.new(%{action_id: action_id}))
+    end)
+    |> Repo.transaction()
+    |> case do
+      {:ok, _changes} ->
+        Logger.info("action #{action_id} retried by #{actor}")
+        broadcast_changed()
+        :ok
+
+      {:error, _step, reason, _changes} ->
+        {:error, reason}
+    end
   end
 
   # The Jev reply holds atoms (values and keys) and nested maps. Jason encodes all of them, so
