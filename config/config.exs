@@ -11,9 +11,6 @@ config :devsnorte_admin_bot,
   ecto_repos: [DevsnorteAdminBot.Repo],
   generators: [timestamp_type: :utc_datetime]
 
-# Tyxter Messaging (WhatsApp). API base from https://tyxter.com/.well-known/tyxter.json
-config :devsnorte_admin_bot, :tyxter, base_url: "https://api.tyxter.com"
-
 # Configure the endpoint
 config :devsnorte_admin_bot, DevsnorteAdminBotWeb.Endpoint,
   url: [host: "localhost"],
@@ -32,6 +29,40 @@ config :logger, :default_formatter,
 
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
+
+# Oban on SQLite: the Lite engine defaults to the in-BEAM PG notifier and an
+# isolated peer, which is correct for a single-node SQLite deployment.
+config :devsnorte_admin_bot, Oban,
+  engine: Oban.Engines.Lite,
+  notifier: Oban.Notifiers.PG,
+  repo: DevsnorteAdminBot.Repo,
+  # ponytail: moderation runs one job at a time so the strike count read in
+  # apply_verdict can't race another violation from the same member. Fine for a
+  # community group's volume; partition by member if throughput ever matters.
+  queues: [moderation: 1, actions: 1]
+
+config :devsnorte_admin_bot, :moderation,
+  enforcement: false,
+  screen_threshold: 0.2,
+  strike_limit: 3,
+  strike_window_days: 90
+
+config :devsnorte_admin_bot, :anthropic,
+  base_url: "https://api.anthropic.com",
+  model: "claude-haiku-5-5",
+  req_options: []
+
+config :devsnorte_admin_bot, :bridge, req_options: []
+
+# :disabled trusts everyone as dev@localhost (dev/test only). Prod switches to
+# :cloudflare in runtime.exs.
+config :devsnorte_admin_bot, :access,
+  mode: :disabled,
+  team_domain: "your-team.cloudflareaccess.com",
+  aud: nil,
+  req_options: []
+
+config :jev, model: "jev-1.14.0"
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

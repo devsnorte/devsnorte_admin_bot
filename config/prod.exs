@@ -6,11 +6,19 @@ import Config
 config :devsnorte_admin_bot, DevsnorteAdminBotWeb.Endpoint,
   force_ssl: [
     rewrite_on: [:x_forwarded_proto],
+    # TLS ends at Cloudflare; the app port is loopback/compose-internal only. The bridge
+    # POSTs plain http to http://app:4000 with no x-forwarded-proto, and a redirect would
+    # land on Cloudflare Access's login page (a 200), silently losing every message.
+    # Exact paths only, so the rest of the app keeps the https redirect and HSTS.
     exclude: [
-      # paths: ["/health"],
-      hosts: ["localhost", "127.0.0.1"]
+      hosts: ["localhost", "127.0.0.1"],
+      paths: ["/bridge/messages", "/healthz"]
     ]
   ]
+
+# The app is only reachable over HTTPS (Cloudflare tunnel): mark the session cookie secure.
+# Read at compile time by the endpoint's session options.
+config :devsnorte_admin_bot, :secure_session_cookie, true
 
 # Do not print debug messages in production
 config :logger, level: :info

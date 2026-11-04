@@ -25,10 +25,15 @@ config :devsnorte_admin_bot, DevsnorteAdminBotWeb.Endpoint,
 
 # Secrets come from the environment (.env via direnv locally). Never commit them.
 if config_env() != :test do
-  config :devsnorte_admin_bot, :tyxter,
-    base_url: System.get_env("TYXTER_API_URL", "https://api.tyxter.com"),
-    api_key: System.get_env("TYXTER_API_KEY"),
-    webhook_secret: System.get_env("TYXTER_WEBHOOK_SECRET")
+  config :devsnorte_admin_bot, :moderation, enforcement: System.get_env("ENFORCEMENT") == "on"
+
+  config :devsnorte_admin_bot, :anthropic, api_key: System.get_env("ANTHROPIC_API_KEY")
+
+  config :devsnorte_admin_bot, :bridge,
+    url: System.get_env("BRIDGE_URL", "http://localhost:8090"),
+    secret: System.get_env("BRIDGE_SECRET")
+
+  config :jev, api_key: System.get_env("TYPESAFE_API_KEY")
 end
 
 if config_env() == :prod do
@@ -54,6 +59,17 @@ if config_env() == :prod do
       environment variable SECRET_KEY_BASE is missing.
       You can generate one by calling: mix phx.gen.secret
       """
+
+  config :devsnorte_admin_bot, :access,
+    mode: :cloudflare,
+    team_domain: System.get_env("CF_ACCESS_TEAM_DOMAIN", "your-team.cloudflareaccess.com"),
+    aud:
+      System.get_env("CF_ACCESS_AUD") ||
+        raise("""
+        environment variable CF_ACCESS_AUD is missing.
+        It is the Application Audience (AUD) tag of the Cloudflare Access application
+        (Zero Trust dashboard > Access > Applications > your app > Overview).
+        """)
 
   host = System.get_env("PHX_HOST") || "example.com"
 

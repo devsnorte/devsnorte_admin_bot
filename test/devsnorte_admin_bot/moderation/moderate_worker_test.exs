@@ -1,0 +1,463 @@
+defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
+  use DevsnorteAdminBot.DataCase, async: false
+
+  alias DevsnorteAdminBot.Moderation
+  alias DevsnorteAdminBot.Moderation.{Action, ActionWorker, Infringement, Judge, Member}
+  alias DevsnorteAdminBot.Moderation.{Message, ModerateWorker}
+
+  @low [bet: 0.01, piracy: 0.02, political: 0.01, conduct: 0.0]
+  @flagged [category: :bet, bet: 0.9, piracy: 0.02, political: 0.01, conduct: 0.0]
+
+  defp ingest(overrides \\ %{}) do
+    attrs =
+      Map.merge(
+        %{
+          "id" => "MSG#{System.unique_integer([:positive])}",
+          "group_jid" => "120363@g.us",
+          "sender_jid" => "123456@lid",
+          "sender_phone" => "5591999999999",
+          "sender_name" => "Fulano",
+          "sender_is_admin" => false,
+          "kind" => "text",
+          "text" => "aposte agora no tigrinho",
+          "sent_at" => "2026-11-03T12:00:00Z"
+        },
+        overrides
+      )
+
+    {:ok, :new} = Moderation.ingest(attrs)
+    attrs["id"]
+  end
+
+  defp stub_jev(reply), do: Req.Test.stub(Jev.HTTP, &Jev.Test.respond(&1, reply))
+
+  defp stub_jev_flunk do
+    Req.Test.stub(Jev.HTTP, fn _conn -> flunk("Jev must not be called") end)
+  end
+
+  defp claude_reply(verdict) do
+    %{
+      "stop_reason" => "end_turn",
+      "content" => [%{"type" => "text", "text" => Jason.encode!(verdict)}]
+    }
+  end
+
+  defp stub_claude(verdict) do
+    Req.Test.stub(Judge, &Req.Test.json(&1, claude_reply(verdict)))
+  end
+
+  defp stub_claude_flunk do
+    Req.Test.stub(Judge, fn _conn -> flunk("Claude must not be called") end)
+  end
+
+  defp verdict(overrides \\ %{}) do
+    Map.merge(
+      %{
+        "violation" => true,
+        "category" => "bet",
+        "confidence" => "high",
+        "reason_pt" => "Divulga casa de apostas."
+      },
+      overrides
+    )
+  end
+
+  defp run(id, opts \\ []), do: perform_job(ModerateWorker, %{message_id: id}, opts)
+  defp message(id), do: Repo.get!(Message, id)
+  defp member_for(id), do: Repo.get!(Member, message(id).member_id)
+
+  defp add_strike(member, opts \\ []) do
+    days_ago = Keyword.get(opts, :days_ago, 1)
+    at = DateTime.utc_now(:second) |> DateTime.add(-days_ago * 86_400)
+
+    Repo.insert!(%Infringement{
+      member_id: member.id,
+      category: :conduct,
+      reason: "antiga",
+      created_by: "bot",
+      voided_at: opts[:voided_at],
+      inserted_at: at,
+      updated_at: at
+    })
+  end
+
+  describe "skipping" do
+    test "admin sender is skipped without calling Jev" do
+      id = ingest(%{"sender_is_admin" => true})
+      stub_jev_flunk()
+      assert :ok = run(id)
+      assert message(id).status == :skipped
+    end
+
+    test "image and sticker messages are skipped" do
+      for kind <- ["image", "sticker"] do
+        id = ingest(%{"kind" => kind, "text" => nil})
+        stub_jev_flunk()
+        assert :ok = run(id)
+        assert message(id).status == :skipped
+      end
+    end
+
+    test "a blank text message is skipped" do
+      id = ingest(%{"text" => "   "})
+      stub_jev_flunk()
+      assert :ok = run(id)
+      assert message(id).status == :skipped
+    end
+
+    test "a message that is no longer pending is left alone" do
+      id = ingest()
+      message(id) |> Ecto.Changeset.change(status: :ok) |> Repo.update!()
+      stub_jev_flunk()
+      assert :ok = run(id)
+      assert message(id).status == :ok
+    end
+  end
+
+  describe "classification" do
+    test "clean Jev reply marks ok and never calls Claude; screen is stored" do
+      id = ingest(%{"text" => "bom dia"})
+      stub_jev([category: :ok] ++ @low)
+      stub_claude_flunk()
+
+      assert :ok = run(id)
+      m = message(id)
+      assert m.status == :ok
+      assert %{"category" => "ok", "bet" => bet} = m.screen
+      assert is_number(bet)
+    end
+
+    test "high-confidence bet is a violation with infringement and both actions" do
+      id = ingest()
+      stub_jev(@flagged)
+      stub_claude(verdict())
+
+      assert :ok = run(id)
+      m = message(id)
+      assert m.status == :violation
+      assert m.verdict["category"] == "bet"
+
+      assert [%Infringement{category: :bet, created_by: "bot", message_id: ^id}] =
+               Repo.all(Infringement)
+
+      actions = Repo.all(Action) |> Enum.sort_by(& &1.id)
+      assert Enum.map(actions, & &1.kind) == [:delete_message, :remove_member]
+      assert Enum.all?(actions, &(&1.status == :pending and &1.group_jid == "120363@g.us"))
+
+      jobs = all_enqueued(worker: ActionWorker)
+      assert length(jobs) == 2
+      assert Enum.sort(Enum.map(jobs, & &1.args["action_id"])) == Enum.map(actions, & &1.id)
+    end
+
+    test "medium-confidence political goes to review with no infringement or action" do
+      id = ingest()
+      stub_jev(category: :political, political: 0.8, bet: 0.0, piracy: 0.0, conduct: 0.0)
+      stub_claude(verdict(%{"category" => "political", "confidence" => "medium"}))
+
+      assert :ok = run(id)
+      assert message(id).status == :review
+      assert Repo.all(Infringement) == []
+      assert Repo.all(Action) == []
+      refute_enqueued(worker: ActionWorker)
+    end
+
+    test "Claude says no violation: message is ok" do
+      id = ingest()
+      stub_jev(@flagged)
+      stub_claude(verdict(%{"violation" => false, "category" => "none"}))
+
+      assert :ok = run(id)
+      assert message(id).status == :ok
+      assert Repo.all(Action) == []
+    end
+
+    test "first conduct strike deletes the message only" do
+      id = ingest()
+      assert :ok = conduct_flow(id)
+      assert [%Action{kind: :delete_message}] = Repo.all(Action)
+      assert [_] = all_enqueued(worker: ActionWorker)
+    end
+  end
+
+  describe "captions" do
+    test "an image with a bet caption is classified and punished like text" do
+      id = ingest(%{"kind" => "image", "text" => "aposte no tigrinho"})
+      stub_jev(@flagged)
+      stub_claude(verdict())
+
+      assert :ok = run(id)
+      assert message(id).status == :violation
+      assert [%Infringement{category: :bet}] = Repo.all(Infringement)
+    end
+
+    test "a sticker with no text is skipped" do
+      id = ingest(%{"kind" => "sticker", "text" => nil})
+      stub_jev_flunk()
+      assert :ok = run(id)
+      assert message(id).status == :skipped
+    end
+  end
+
+  describe "unknown admin status" do
+    test "high-confidence bet is downgraded to review with a reason" do
+      id = ingest(%{"sender_is_admin" => nil})
+      stub_jev(@flagged)
+      stub_claude(verdict())
+
+      assert :ok = run(id)
+      m = message(id)
+      assert m.status == :review
+      assert m.verdict["review_reason"] == "admin_status_unknown"
+      assert Repo.all(Infringement) == []
+      assert Repo.all(Action) == []
+      refute_enqueued(worker: ActionWorker)
+    end
+
+    test "clean message is ok" do
+      id = ingest(%{"sender_is_admin" => nil, "text" => "bom dia"})
+      stub_jev([category: :ok] ++ @low)
+      stub_claude_flunk()
+
+      assert :ok = run(id)
+      assert message(id).status == :ok
+    end
+  end
+
+  describe "edit landing mid-classification" do
+    defp edit_attrs(id, text) do
+      %{
+        "id" => id,
+        "group_jid" => "120363@g.us",
+        "sender_jid" => "123456@lid",
+        "sender_is_admin" => false,
+        "kind" => "text",
+        "text" => text,
+        "sent_at" => "2026-11-03T12:05:00Z",
+        "edited" => true
+      }
+    end
+
+    test "a verdict for the old text is discarded; the edit's job classifies the new text" do
+      id = ingest()
+      stub_jev(@flagged)
+
+      Req.Test.stub(Judge, fn conn ->
+        # The edit arrives while Claude is judging the original text.
+        {:ok, :edited} = Moderation.ingest(edit_attrs(id, "bom dia"))
+        Req.Test.json(conn, claude_reply(verdict()))
+      end)
+
+      assert :ok = run(id)
+      m = message(id)
+      assert m.status == :pending
+      assert m.text == "bom dia"
+      assert Repo.all(Infringement) == []
+      assert Repo.all(Action) == []
+      refute_enqueued(worker: ActionWorker)
+      assert length(all_enqueued(worker: ModerateWorker)) == 2
+
+      stub_jev([category: :ok] ++ @low)
+      stub_claude_flunk()
+      assert :ok = run(id)
+      assert message(id).status == :ok
+    end
+
+    test "finish/3 on a stale message is a no-op returning :stale" do
+      id = ingest()
+      stale = message(id)
+      {:ok, :edited} = Moderation.ingest(edit_attrs(id, "outro texto"))
+
+      assert {:ok, :stale} = Moderation.finish(stale, :ok)
+      assert message(id).status == :pending
+    end
+
+    test "apply_verdict with a stale struct returns :stale and writes nothing" do
+      id = ingest()
+      stale = message(id)
+      {:ok, :edited} = Moderation.ingest(edit_attrs(id, "outro texto"))
+
+      assert {:ok, :stale} = Moderation.apply_verdict(stale, %{}, verdict(), "bot")
+      assert message(id).status == :pending
+      assert Repo.all(Infringement) == []
+      assert Repo.all(Action) == []
+    end
+
+    test "a nil text compares correctly" do
+      id = ingest(%{"kind" => "image", "text" => nil})
+      assert {:ok, %Message{status: :skipped}} = Moderation.finish(message(id), :skipped)
+    end
+  end
+
+  describe "strike window" do
+    test "third active strike removes the member" do
+      id = ingest()
+      member = member_for(id)
+      add_strike(member)
+      add_strike(member)
+
+      assert :ok = conduct_flow(id)
+      kinds = Repo.all(Action) |> Enum.map(& &1.kind) |> Enum.sort()
+      assert kinds == [:delete_message, :remove_member]
+    end
+
+    test "a 91-day-old strike does not count" do
+      id = ingest()
+      member = member_for(id)
+      add_strike(member)
+      add_strike(member, days_ago: 91)
+
+      assert :ok = conduct_flow(id)
+      assert [%Action{kind: :delete_message}] = Repo.all(Action)
+    end
+
+    test "a voided strike does not count" do
+      id = ingest()
+      member = member_for(id)
+      add_strike(member)
+      add_strike(member, voided_at: DateTime.utc_now(:second))
+
+      assert :ok = conduct_flow(id)
+      assert [%Action{kind: :delete_message}] = Repo.all(Action)
+    end
+  end
+
+  describe "duplicate removals" do
+    test "an already removed member gets the infringement and delete, but no second removal" do
+      id = ingest()
+      member_for(id) |> Ecto.Changeset.change(status: :removed) |> Repo.update!()
+      stub_jev(@flagged)
+      stub_claude(verdict())
+
+      assert :ok = run(id)
+      assert message(id).status == :violation
+      assert [%Infringement{}] = Repo.all(Infringement)
+      assert [%Action{kind: :delete_message}] = Repo.all(Action)
+    end
+
+    test "a pending removal is not duplicated" do
+      id = ingest()
+      m = message(id)
+
+      Repo.insert!(%Action{
+        kind: :remove_member,
+        group_jid: m.group_jid,
+        member_id: m.member_id,
+        created_by: "admin@x"
+      })
+
+      stub_jev(@flagged)
+      stub_claude(verdict())
+
+      assert :ok = run(id)
+      assert [%Infringement{}] = Repo.all(Infringement)
+
+      assert Repo.all(Action) |> Enum.map(& &1.kind) |> Enum.sort() == [
+               :delete_message,
+               :remove_member
+             ]
+
+      assert Repo.aggregate(Action, :count) == 2
+    end
+
+    test "a second infringement for the same message fails the transaction without punishing" do
+      id = ingest()
+      m = message(id)
+
+      Repo.insert!(%Infringement{
+        member_id: m.member_id,
+        message_id: id,
+        category: :bet,
+        created_by: "bot"
+      })
+
+      stub_jev(@flagged)
+      stub_claude(verdict())
+
+      assert {:error, %Ecto.Changeset{}} = run(id)
+      assert message(id).status == :pending
+      assert Repo.aggregate(Infringement, :count) == 1
+      assert Repo.all(Action) == []
+      refute_enqueued(worker: ActionWorker)
+
+      assert :ok = run(id, attempt: 10)
+      assert message(id).status == :error
+      assert Repo.all(Action) == []
+    end
+  end
+
+  describe "failures" do
+    test "Jev 500 on the first attempt errors and leaves the message pending" do
+      id = ingest()
+      Req.Test.stub(Jev.HTTP, &Jev.Test.error(&1, 500, "boom"))
+
+      assert {:error, _} = run(id)
+      assert message(id).status == :pending
+    end
+
+    test "Jev 500 on the final attempt marks the message error and returns :ok" do
+      id = ingest()
+      Req.Test.stub(Jev.HTTP, &Jev.Test.error(&1, 500, "boom"))
+
+      assert :ok = run(id, attempt: 10)
+      assert message(id).status == :error
+      assert Repo.all(Infringement) == []
+      assert Repo.all(Action) == []
+    end
+
+    test "an exception on the final attempt marks the message error and still raises" do
+      id = ingest()
+      Req.Test.stub(Jev.HTTP, fn _conn -> raise "boom" end)
+
+      assert_raise RuntimeError, "boom", fn -> run(id, attempt: 10) end
+      assert message(id).status == :error
+      assert Repo.all(Infringement) == []
+    end
+
+    test "an exception on an earlier attempt raises and leaves the message pending" do
+      id = ingest()
+      Req.Test.stub(Jev.HTTP, fn _conn -> raise "boom" end)
+
+      assert_raise RuntimeError, "boom", fn -> run(id, attempt: 3) end
+      assert message(id).status == :pending
+    end
+
+    test "Claude failure never punishes and retries" do
+      id = ingest()
+      stub_jev(@flagged)
+
+      Req.Test.stub(Judge, fn conn ->
+        conn |> Plug.Conn.put_status(529) |> Req.Test.json(%{"error" => "overloaded"})
+      end)
+
+      assert {:error, _} = run(id)
+      assert message(id).status == :pending
+      assert Repo.all(Infringement) == []
+    end
+  end
+
+  describe "broadcast" do
+    setup do
+      Phoenix.PubSub.subscribe(DevsnorteAdminBot.PubSub, "moderation")
+    end
+
+    test "finish/3 broadcasts" do
+      id = ingest(%{"sender_is_admin" => true})
+      assert :ok = run(id)
+      assert_receive {:moderation, :changed}
+    end
+
+    test "apply_verdict broadcasts after commit" do
+      id = ingest()
+      stub_jev(@flagged)
+      stub_claude(verdict())
+      assert :ok = run(id)
+      assert_receive {:moderation, :changed}
+    end
+  end
+
+  defp conduct_flow(id) do
+    stub_jev(category: :conduct, conduct: 0.9, bet: 0.0, piracy: 0.0, political: 0.0)
+    stub_claude(verdict(%{"category" => "conduct"}))
+    run(id)
+  end
+end

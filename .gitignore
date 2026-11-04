@@ -32,6 +32,15 @@ devsnorte_admin_bot-*.tar
 
 # Local secrets (loaded by direnv via .envrc)
 /.env
+/deploy/.env
 
 # Agent worktrees
 /.claude/worktrees/
+
+# Claude Code hook activity logs
+/.claude-memory/
+
+# Go bridge build artifacts
+/bridge/wa-bridge
+/bridge/*.db
+/bridge/*.db-*

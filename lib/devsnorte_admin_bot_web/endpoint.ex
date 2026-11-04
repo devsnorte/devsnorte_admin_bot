@@ -8,12 +8,31 @@ defmodule DevsnorteAdminBotWeb.Endpoint do
     store: :cookie,
     key: "_devsnorte_admin_bot_key",
     signing_salt: "giotADXg",
-    same_site: "Lax"
+    same_site: "Lax",
+    # The app is only reachable over HTTPS (Cloudflare tunnel); see config/prod.exs.
+    secure: Application.compile_env(:devsnorte_admin_bot, :secure_session_cookie, false)
   ]
 
-  # socket "/live", Phoenix.LiveView.Socket,
-  #   websocket: [connect_info: [session: @session_options]],
-  #   longpoll: [connect_info: [session: @session_options]]
+  socket "/live", Phoenix.LiveView.Socket,
+    websocket: [connect_info: [session: @session_options]],
+    longpoll: [connect_info: [session: @session_options]]
+
+  # Browser JS ships prebuilt inside the deps; there is no asset pipeline.
+  plug Plug.Static,
+    at: "/vendor/phoenix",
+    from: {:phoenix, "priv/static"},
+    only: ~w(phoenix.min.js)
+
+  # data-confirm on destructive buttons lives in phoenix_html's JS, not in LiveView's.
+  plug Plug.Static,
+    at: "/vendor/phoenix_html",
+    from: {:phoenix_html, "priv/static"},
+    only: ~w(phoenix_html.js)
+
+  plug Plug.Static,
+    at: "/vendor/phoenix_live_view",
+    from: {:phoenix_live_view, "priv/static"},
+    only: ~w(phoenix_live_view.min.js)
 
   # Serve at "/" the static files from "priv/static" directory.
   #
@@ -34,11 +53,14 @@ defmodule DevsnorteAdminBotWeb.Endpoint do
     plug Phoenix.Ecto.CheckRepoStatus, otp_app: :devsnorte_admin_bot
   end
 
+  # Before RequestId/Telemetry so the container probe does not flood the logs.
+  plug DevsnorteAdminBotWeb.HealthPlug
+
   plug Plug.RequestId
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
 
-  # Must run before Plug.Parsers: signature verification needs the raw body.
-  plug DevsnorteAdminBotWeb.TyxterWebhookPlug
+  # Must precede Plug.Parsers: the bridge HMAC covers the raw body, which the parsers consume.
+  plug DevsnorteAdminBotWeb.BridgePlug
 
   plug Plug.Parsers,
     parsers: [:urlencoded, :multipart, :json],

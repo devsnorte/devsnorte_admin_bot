@@ -48,7 +48,13 @@ defmodule DevsnorteAdminBot.MixProject do
       {:telemetry_poller, "~> 1.0"},
       {:jason, "~> 1.2"},
       {:dns_cluster, "~> 0.2.0"},
-      {:bandit, "~> 1.5"}
+      {:bandit, "~> 1.5"},
+      {:oban, "~> 2.20"},
+      {:jev, "~> 0.2.3"},
+      {:phoenix_live_view, "~> 1.1"},
+      {:phoenix_html, "~> 4.2"},
+      {:jose, "~> 1.11"},
+      {:lazy_html, ">= 0.1.0", only: :test}
     ]
   end
 

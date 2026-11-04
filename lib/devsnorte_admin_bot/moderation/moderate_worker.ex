@@ -1,0 +1,68 @@
+defmodule DevsnorteAdminBot.Moderation.ModerateWorker do
+  @moduledoc """
+  Classifies one message: Jev screens, Claude judges only what Jev flags, `Policy` decides.
+  A Jev/Claude failure never punishes and never marks the message ok: it retries, and only
+  on the final attempt marks the message `:error`. The same holds for a raised exception: on
+  the final attempt the message is marked `:error` before the exception is re-raised, so it is
+  never left `:pending` forever.
+  """
+  use Oban.Worker, queue: :moderation, max_attempts: 10
+
+  alias DevsnorteAdminBot.Moderation
+  alias DevsnorteAdminBot.Moderation.{Judge, Message, Screen}
+  alias DevsnorteAdminBot.Repo
+
+  @impl Oban.Worker
+  def perform(%Oban.Job{args: %{"message_id" => id}} = job) do
+    process(Repo.get!(Message, id), job)
+  end
+
+  defp process(%Message{status: status}, _job) when status != :pending, do: :ok
+
+  defp process(message, job) do
+    if message.sender_is_admin == true or blank?(message.text) do
+      finish(message, :skipped)
+    else
+      classify(message, job)
+    end
+  rescue
+    exception ->
+      # finish/3 is compare-and-set on the classified message, so an edit that landed
+      # meanwhile (with its own fresh job) is not clobbered.
+      if job.attempt >= job.max_attempts, do: Moderation.finish(message, :error)
+      reraise exception, __STACKTRACE__
+  end
+
+  defp classify(message, job) do
+    with {:ok, screen} <- Screen.screen(message.text),
+         {:ok, _result} <- judge_if_flagged(message, screen) do
+      :ok
+    else
+      {:error, reason} -> fail(message, job, reason)
+    end
+  end
+
+  defp judge_if_flagged(message, screen) do
+    if Screen.flagged?(screen) do
+      with {:ok, verdict} <- Judge.judge(message.text) do
+        Moderation.apply_verdict(message, screen, verdict, "bot")
+      end
+    else
+      Moderation.finish(message, :ok, screen: screen)
+    end
+  end
+
+  defp fail(message, %Oban.Job{attempt: attempt, max_attempts: max}, _reason)
+       when attempt >= max do
+    finish(message, :error)
+  end
+
+  defp fail(_message, _job, reason), do: {:error, reason}
+
+  defp finish(message, status) do
+    with {:ok, _message} <- Moderation.finish(message, status), do: :ok
+  end
+
+  defp blank?(nil), do: true
+  defp blank?(text), do: String.trim(text) == ""
+end

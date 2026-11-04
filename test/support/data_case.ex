@@ -18,6 +18,7 @@ defmodule DevsnorteAdminBot.DataCase do
 
   using do
     quote do
+      unquote(oban_testing())
       alias DevsnorteAdminBot.Repo
 
       import Ecto
@@ -30,6 +31,21 @@ defmodule DevsnorteAdminBot.DataCase do
   setup tags do
     DevsnorteAdminBot.DataCase.setup_sandbox(tags)
     :ok
+  end
+
+  @doc """
+  `use Oban.Testing` driven by `config :devsnorte_admin_bot, Oban`, the single source of
+  truth. Oban.Testing builds its own config, so it needs the engine and notifier explicitly.
+  """
+  def oban_testing do
+    opts =
+      :devsnorte_admin_bot
+      |> Application.fetch_env!(Oban)
+      |> Keyword.take([:repo, :engine, :notifier])
+
+    quote do
+      use Oban.Testing, unquote(opts)
+    end
   end
 
   @doc """
