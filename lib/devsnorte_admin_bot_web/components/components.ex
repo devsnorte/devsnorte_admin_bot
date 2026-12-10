@@ -2,22 +2,112 @@ defmodule DevsnorteAdminBotWeb.Components do
   @moduledoc "Shared moderation dashboard components and formatting."
   use DevsnorteAdminBotWeb, :html
 
-  attr :message, :map, required: true, doc: "a `Message` with `:media` preloaded"
+  @icons %{
+    "members" =>
+      "M16 20v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M14 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M17 5a3.5 3.5 0 0 1 0 7 M19 15a4 4 0 0 1 2 3.5V20",
+    "review" =>
+      "M9 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3 M9 3h6v4H9z M8 14l3 3 5-6",
+    "activity" => "M2 12h5l3-8 4 16 3-8h5",
+    "search" => "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6",
+    "next" => "m9 5 7 7-7 7",
+    "back" => "m11 5-7 7 7 7 M4 12h16",
+    "account" => "M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M4 21a8 8 0 0 1 16 0",
+    "settings" =>
+      "M4 7h6m4 0h6M4 17h10m4 0h2 M14 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M18 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0"
+  }
 
-  @doc "Thumbnails of a message's images (all frames of an animated sticker/GIF)."
-  def message_media(assigns) do
+  attr :name, :string, required: true
+
+  def icon(assigns) do
+    assigns = assign(assigns, :path, Map.fetch!(@icons, assigns.name))
+
     ~H"""
-    <div :if={@message.media != []} class="media">
-      <img
-        :for={mm <- @message.media}
-        src={~p"/media/#{@message.id}/#{mm.position}"}
-        alt="Imagem enviada na mensagem"
-        loading="lazy"
-        style="max-width: 240px"
-      />
+    <svg
+      class="icon"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.8"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d={@path} />
+    </svg>
+    """
+  end
+
+  attr :title, :string, required: true
+  attr :count, :integer, required: true
+
+  def page_heading(assigns) do
+    ~H"""
+    <div class="page-heading">
+      <h1>{@title}</h1><span class="count">{@count}</span>
     </div>
     """
   end
+
+  attr :name, :string, required: true
+
+  def avatar(assigns) do
+    [first | rest] = String.split(assigns.name)
+
+    initials =
+      [first, List.last(rest)] |> Enum.reject(&is_nil/1) |> Enum.map_join(&String.first/1)
+
+    assigns = assign(assigns, :initials, String.upcase(initials))
+
+    ~H"""
+    <span class="avatar" aria-hidden="true">{@initials}</span>
+    """
+  end
+
+  def member_name(member),
+    do: nonblank(member.name) || nonblank(member.phone) || "Membro sem nome"
+
+  defp nonblank(value) when is_binary(value) do
+    case String.trim(value) do
+      "" -> nil
+      text -> text
+    end
+  end
+
+  defp nonblank(_value), do: nil
+
+  attr :message, :map, required: true
+
+  def evidence(assigns) do
+    assigns = assign(assigns, :text, nonblank(assigns.message.text))
+
+    ~H"""
+    <div class="evidence">
+      <p :if={@text} class="message-text">{@message.text}</p>
+      <p :if={!@text && @message.media == []} class="muted">{message_kind(@message.kind)}</p>
+      <div :if={@message.media != []} class="media">
+        <a
+          :for={mm <- @message.media}
+          href={~p"/media/#{@message.id}/#{mm.position}"}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={"Abrir imagem #{mm.position + 1} em outra aba"}
+        >
+          <img
+            src={~p"/media/#{@message.id}/#{mm.position}"}
+            alt={"Imagem #{mm.position + 1} da mensagem"}
+            loading="lazy"
+          />
+        </a>
+      </div>
+    </div>
+    """
+  end
+
+  defp message_kind(:voice_note), do: "Mensagem de voz"
+  defp message_kind(:sound_sticker), do: "Figurinha com som"
+  defp message_kind(:sticker), do: "Figurinha"
+  defp message_kind(:image), do: "Imagem"
+  defp message_kind(_), do: "Mensagem sem texto"
 
   attr :status, :atom, required: true
 
@@ -50,9 +140,25 @@ defmodule DevsnorteAdminBotWeb.Components do
   def kind_label(:delete_message), do: "apagar mensagem"
   def kind_label(:remove_member), do: "remover membro"
 
-  def category_label(:sound_sticker), do: "figurinha com som"
-  def category_label(:voice_note), do: "mensagem de voz"
-  def category_label(category), do: to_string(category)
+  def category_label(nil), do: "Sem categoria"
+
+  def category_label(category) when is_atom(category),
+    do: category_label(Atom.to_string(category))
+
+  def category_label("sound_sticker"), do: "Figurinha com som"
+  def category_label("voice_note"), do: "Mensagem de voz"
+  def category_label("piracy"), do: "Pirataria"
+  def category_label("sales"), do: "Vendas"
+  def category_label("bet"), do: "Apostas"
+  def category_label("political"), do: "Política"
+  def category_label("conduct"), do: "Conduta"
+  def category_label("none"), do: "Sem categoria"
+  def category_label(category), do: category
+
+  def confidence_label("high"), do: "alta"
+  def confidence_label("medium"), do: "média"
+  def confidence_label("low"), do: "baixa"
+  def confidence_label(value), do: value
 
   def format_time(nil), do: "—"
   def format_time(%DateTime{} = at), do: Calendar.strftime(at, "%d/%m/%Y %H:%M")

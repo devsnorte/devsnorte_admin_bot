@@ -37,7 +37,7 @@ defmodule DevsnorteAdminBotWeb.DashboardLiveTest do
     end
 
     test "warns when enforcement is off, not when on", %{conn: conn} do
-      assert conn |> open("/") |> render() =~ "ENFORCEMENT DESLIGADO"
+      assert conn |> open("/") |> render() =~ "Modo de simulação"
 
       original = Application.fetch_env!(:devsnorte_admin_bot, :moderation)
       on_exit(fn -> Application.put_env(:devsnorte_admin_bot, :moderation, original) end)
@@ -48,7 +48,7 @@ defmodule DevsnorteAdminBotWeb.DashboardLiveTest do
         Keyword.put(original, :enforcement, true)
       )
 
-      refute conn |> open("/") |> render() =~ "ENFORCEMENT DESLIGADO"
+      refute conn |> open("/") |> render() =~ "Modo de simulação"
     end
 
     test "no bridge banner when healthy", %{conn: conn} do
@@ -82,6 +82,33 @@ defmodule DevsnorteAdminBotWeb.DashboardLiveTest do
   end
 
   describe "MembersLive" do
+    test "filters by accent-insensitive name or formatted phone, including after updates", %{
+      conn: conn
+    } do
+      joao = member(%{name: "João", phone: "559198761234"})
+      ana = member(%{name: "Ana", phone: "559191111111"})
+      view = open(conn, "/")
+      search = element(view, "#member-search")
+
+      assert has_element?(view, "nav a[aria-current=page]", "Membros")
+      render_change(search, %{"q" => "JOAO"})
+      assert has_element?(view, "#member-#{joao.id}")
+      refute has_element?(view, "#member-#{ana.id}")
+
+      another = member(%{name: "João Silva"})
+      send(view.pid, {:moderation, :changed})
+      assert has_element?(view, "#member-#{another.id}")
+      refute has_element?(view, "#member-#{ana.id}")
+
+      render_change(search, %{"q" => "(91) 9876-1234"})
+      assert has_element?(view, "#member-#{joao.id}")
+      refute has_element?(view, "#member-#{another.id}")
+      render_change(search, %{"q" => "inexistente"})
+      assert has_element?(view, "[role=status]", "Nenhum membro encontrado.")
+      render_change(search, %{"q" => ""})
+      assert has_element?(view, "#member-#{ana.id}")
+    end
+
     test "lists members with strikes and status", %{conn: conn} do
       bob = member(%{name: "Bob", phone: "5591111"})
       infringement(bob)
@@ -178,8 +205,8 @@ defmodule DevsnorteAdminBotWeb.DashboardLiveTest do
       html = conn |> open("/review") |> render()
       assert html =~ "Suspeito"
       assert html =~ "chama no pv"
-      assert html =~ "piracy"
-      assert html =~ "high"
+      assert html =~ "Pirataria"
+      assert html =~ "Confiança alta"
       assert html =~ "Vende IPTV"
       assert html =~ "status de admin desconhecido"
       assert html =~ "Confirmar"
@@ -199,8 +226,8 @@ defmodule DevsnorteAdminBotWeb.DashboardLiveTest do
       end
 
       assert html =~ ~s(loading="lazy")
-      assert html =~ "max-width: 240px"
-      assert html =~ "alt="
+      assert html =~ ~s(href="/media/#{msg.id}/1")
+      assert html =~ ~s(alt="Imagem 2 da mensagem")
     end
 
     test "a message without images renders no img", %{conn: conn} do

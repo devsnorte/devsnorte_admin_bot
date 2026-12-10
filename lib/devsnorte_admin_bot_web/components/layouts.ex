@@ -4,6 +4,9 @@ defmodule DevsnorteAdminBotWeb.Layouts do
   """
   use DevsnorteAdminBotWeb, :html
 
+  import DevsnorteAdminBotWeb.Components, only: [icon: 1]
+
+  attr :section, :atom, required: true, values: [:members, :review, :activity]
   attr :flash, :map, required: true
   attr :admin_email, :string, required: true
   attr :review_count, :integer, required: true
@@ -13,26 +16,42 @@ defmodule DevsnorteAdminBotWeb.Layouts do
 
   def app(assigns) do
     ~H"""
-    <main class="container">
-      <header class="topbar">
-        <nav>
-          <.link navigate={~p"/"}>Membros</.link>
-          <.link navigate={~p"/review"}>
-            Revisão <span :if={@review_count > 0} class="badge badge-warn">{@review_count}</span>
+    <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
+    <header class="masthead">
+      <div class="masthead-inner">
+        <div class="brand">
+          <span class="north-mark" aria-hidden="true"></span>
+          <div><strong>Devs Norte</strong><span>Moderação</span></div>
+        </div>
+        <nav class="primary-nav" aria-label="Navegação principal">
+          <.link navigate={~p"/"} aria-current={if @section == :members, do: "page"}>
+            <.icon name="members" /> Membros
           </.link>
-          <.link navigate={~p"/activity"}>Atividade</.link>
+          <.link navigate={~p"/review"} aria-current={if @section == :review, do: "page"}>
+            <.icon name="review" /> Revisão
+            <span :if={@review_count > 0} class="nav-count">{@review_count}</span>
+          </.link>
+          <.link navigate={~p"/activity"} aria-current={if @section == :activity, do: "page"}>
+            <.icon name="activity" /> Atividade
+          </.link>
         </nav>
-        <span class="muted">{@admin_email}</span>
-      </header>
+        <details class="account">
+          <summary aria-label="Conta de administrador"><.icon name="account" /></summary>
+          <div><strong>Conta de administrador</strong><span>{@admin_email}</span></div>
+        </details>
+      </div>
+    </header>
 
+    <main id="conteudo" tabindex="-1" class="container">
       <p :if={!@enforcement} class="banner-warn">
-        ENFORCEMENT DESLIGADO — o bot só registra o que faria
+        <strong>Modo de simulação</strong> O bot só registra o que faria.
       </p>
       <p :if={@enforcement == :sound_stickers} class="banner-warn">
         O bot apaga apenas figurinhas com som. As demais ações ficam em simulação.
       </p>
       <p :if={@enforcement == :group_media} class="banner-warn">
-        No Devs Norte, o bot apaga mensagens de voz e figurinhas com som e registra uma infração por mensagem.
+        <strong>Regra do Devs Norte</strong>
+        Mensagens de voz e figurinhas com som de membros geram uma infração e são apagadas.
       </p>
       <.bridge_banner bridge={@bridge} />
       <p :if={msg = Phoenix.Flash.get(@flash, :info)} class="banner-ok" role="status">{msg}</p>

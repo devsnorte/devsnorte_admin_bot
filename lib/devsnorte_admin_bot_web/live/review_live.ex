@@ -4,7 +4,8 @@ defmodule DevsnorteAdminBotWeb.ReviewLive do
   alias DevsnorteAdminBot.Moderation
 
   @impl true
-  def mount(_params, _session, socket), do: {:ok, assign(socket, items: [])}
+  def mount(_params, _session, socket),
+    do: {:ok, assign(socket, page_title: "Revisão", items: [])}
 
   @impl true
   def handle_params(_params, _uri, socket), do: {:noreply, load(socket)}
@@ -46,55 +47,50 @@ defmodule DevsnorteAdminBotWeb.ReviewLive do
     ~H"""
     <Layouts.app
       flash={@flash}
+      section={:review}
       admin_email={@admin_email}
       review_count={@review_count}
       enforcement={@enforcement}
       bridge={@bridge}
     >
-      <h1>Revisão</h1>
-      <p :if={@items == []} class="muted">Nada para revisar.</p>
-      <table :if={@items != []}>
-        <thead>
-          <tr>
-            <th>Membro</th>
-            <th>Mensagem</th>
-            <th>Análise do Claude</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr :for={item <- @items}>
-            <td><.link navigate={~p"/members/#{item.member_id}"}>{item.member.name}</.link></td>
-            <td>
-              {item.text}
-              <.message_media message={item} />
-            </td>
-            <td>
-              <div>
-                {item.verdict["category"]} · confiança {item.verdict["confidence"]}
-              </div>
-              <div class="muted">{item.verdict["reason_pt"]}</div>
-              <div :if={item.verdict["review_reason"]} class="badge badge-warn">
-                {review_reason(item.verdict["review_reason"])}
-              </div>
-            </td>
-            <td>
-              <button
-                type="button"
-                class="btn btn-danger"
-                phx-click="confirm"
-                phx-value-id={item.id}
-                data-confirm="Confirmar a infração e punir o membro?"
-              >
-                Confirmar
-              </button>
-              <button type="button" class="btn" phx-click="dismiss" phx-value-id={item.id}>
-                Descartar
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      <.page_heading title="Revisão" count={length(@items)} />
+      <p :if={@items == []} class="empty"><.icon name="review" /> Nada para revisar.</p>
+      <div class="review-list">
+        <article :for={item <- @items} id={"review-#{item.id}"} class="review-item">
+          <header class="record-head">
+            <.link class="author" navigate={~p"/members/#{item.member_id}"}>
+              <.avatar name={member_name(item.member)} /><strong>{member_name(item.member)}</strong>
+            </.link>
+            <time datetime={DateTime.to_iso8601(item.sent_at)}>{format_time(item.sent_at)}</time>
+          </header>
+          <.evidence message={item} />
+          <div class="assessment">
+            <strong>{category_label(item.verdict["category"])}</strong>
+            <span class="muted">Confiança {confidence_label(item.verdict["confidence"])}</span>
+            <p>{item.verdict["reason_pt"]}</p>
+            <span :if={item.verdict["review_reason"]} class="badge badge-warn">{review_reason(
+              item.verdict["review_reason"]
+            )}</span>
+          </div>
+          <div class="actions">
+            <button
+              type="button"
+              class="btn"
+              phx-click="dismiss"
+              phx-value-id={item.id}
+              phx-disable-with="Descartando…"
+            >Descartar</button>
+            <button
+              type="button"
+              class="btn btn-danger"
+              phx-click="confirm"
+              phx-value-id={item.id}
+              phx-disable-with="Confirmando…"
+              data-confirm={"Confirmar a infração de #{member_name(item.member)} e aplicar a regra?"}
+            >Confirmar infração</button>
+          </div>
+        </article>
+      </div>
     </Layouts.app>
     """
   end

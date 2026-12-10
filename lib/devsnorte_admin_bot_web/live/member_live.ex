@@ -4,11 +4,13 @@ defmodule DevsnorteAdminBotWeb.MemberLive do
   alias DevsnorteAdminBot.Moderation
 
   @impl true
-  def mount(_params, _session, socket), do: {:ok, assign(socket, member: nil)}
+  def mount(_params, _session, socket),
+    do: {:ok, assign(socket, page_title: "Membro", member: nil)}
 
   @impl true
   def handle_params(%{"id" => id}, _uri, socket) do
-    {:noreply, assign(socket, member: Moderation.get_member!(id))}
+    member = Moderation.get_member!(id)
+    {:noreply, assign(socket, member: member, page_title: member_name(member))}
   end
 
   @impl true
@@ -41,110 +43,92 @@ defmodule DevsnorteAdminBotWeb.MemberLive do
     ~H"""
     <Layouts.app
       flash={@flash}
+      section={:members}
       admin_email={@admin_email}
       review_count={@review_count}
       enforcement={@enforcement}
       bridge={@bridge}
     >
       <div :if={@member}>
-        <h1>{@member.name}</h1>
-        <p>
-          <span class="muted">{@member.phone || "sem telefone"}</span>
-          <.status_badge status={@member.status} />
-          <button
-            :if={@member.status != :removed}
-            type="button"
-            class="btn btn-danger"
-            phx-click="ban"
-            data-confirm={"Banir #{@member.name} do grupo?"}
-          >
-            Banir
-          </button>
-        </p>
+        <.link navigate={~p"/"} class="back-link"><.icon name="back" /> Membros</.link>
+        <header class="profile">
+          <.avatar name={member_name(@member)} />
+          <div>
+            <h1>{member_name(@member)}</h1><div class="profile-meta">
+              <span>{@member.phone || "Sem telefone"}</span><.status_badge status={@member.status} />
+            </div>
+          </div>
+          <details :if={@member.status != :removed} id="manage-member" class="manage">
+            <summary class="btn"><.icon name="settings" /> Gerenciar</summary>
+            <button
+              type="button"
+              class="btn btn-danger"
+              phx-click="ban"
+              phx-disable-with="Enfileirando…"
+              data-confirm={"Banir #{member_name(@member)} do grupo?"}
+            >Banir do grupo</button>
+          </details>
+        </header>
+        <nav class="section-nav" aria-label="Histórico do membro">
+          <a href="#infracoes">Infrações</a>
+          <a href="#mensagens">Mensagens</a>
+          <a href="#acoes">Ações</a>
+        </nav>
 
-        <h2>Infrações</h2>
-        <p :if={@member.infringements == []} class="muted">Nenhuma infração.</p>
-        <table :if={@member.infringements != []}>
-          <thead>
-            <tr>
-              <th>Data</th>
-              <th>Categoria</th>
-              <th>Motivo</th>
-              <th>Mensagem</th>
-              <th>Criado por</th>
-              <th>Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr :for={i <- @member.infringements}>
-              <td>{format_time(i.inserted_at)}</td>
-              <td>{category_label(i.category)}</td>
-              <td>{i.reason}</td>
-              <td>
-                {i.message && i.message.text}
-                <.message_media :if={i.message} message={i.message} />
-              </td>
-              <td>{i.created_by}</td>
-              <td>
+        <section id="infracoes" class="history">
+          <h2>Infrações <span class="count">{length(@member.infringements)}</span></h2>
+          <p :if={@member.infringements == []} class="empty">Nenhuma infração.</p>
+          <ul :if={@member.infringements != []} class="feed">
+            <li :for={i <- @member.infringements} id={"infringement-#{i.id}"} class="entry">
+              <div class="entry-title">
+                <strong>{category_label(i.category)}</strong>
                 <span :if={i.voided_at} class="badge badge-muted">anulado por {i.voided_by}</span>
                 <span :if={!i.voided_at} class="badge badge-danger">ativo</span>
-                <button
-                  :if={!i.voided_at}
-                  type="button"
-                  class="btn"
-                  phx-click="void"
-                  phx-value-id={i.id}
-                  data-confirm="Anular este strike?"
-                >
-                  Anular strike
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-
-        <h2>Mensagens recentes</h2>
-        <p :if={@member.messages == []} class="muted">Nenhuma mensagem.</p>
-        <table :if={@member.messages != []}>
-          <thead>
-            <tr>
-              <th>Data</th>
-              <th>Texto</th>
-              <th>Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr :for={m <- @member.messages}>
-              <td>{format_time(m.sent_at)}</td>
-              <td>
-                {m.text}
-                <.message_media message={m} />
-              </td>
-              <td><.status_badge status={m.status} /></td>
-            </tr>
-          </tbody>
-        </table>
-
-        <h2>Ações</h2>
-        <p :if={@member.actions == []} class="muted">Nenhuma ação.</p>
-        <table :if={@member.actions != []}>
-          <thead>
-            <tr>
-              <th>Data</th>
-              <th>Tipo</th>
-              <th>Status</th>
-              <th>Erro</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr :for={a <- @member.actions}>
-              <td>{format_time(a.inserted_at)}</td>
-              <td>{kind_label(a.kind)}</td>
-              <td><.status_badge status={a.status} /></td>
-              <td>{a.error}</td>
-            </tr>
-          </tbody>
-        </table>
+              </div>
+              <p>{i.reason}</p>
+              <.evidence :if={i.message} message={i.message} />
+              <div class="meta">
+                <time datetime={DateTime.to_iso8601(i.inserted_at)}>{format_time(i.inserted_at)}</time><span>Por {i.created_by}</span>
+              </div>
+              <button
+                :if={!i.voided_at}
+                type="button"
+                class="btn"
+                phx-click="void"
+                phx-value-id={i.id}
+                phx-disable-with="Anulando…"
+                data-confirm="Anular este strike?"
+              >Anular strike</button>
+            </li>
+          </ul>
+        </section>
+        <section id="mensagens" class="history">
+          <h2>Mensagens recentes <span class="count">{length(@member.messages)}</span></h2>
+          <p :if={@member.messages == []} class="empty">Nenhuma mensagem.</p>
+          <ul :if={@member.messages != []} class="feed">
+            <li :for={m <- @member.messages} id={"message-#{m.id}"} class="entry">
+              <div class="entry-title">
+                <time datetime={DateTime.to_iso8601(m.sent_at)}>{format_time(m.sent_at)}</time><.status_badge status={
+                  m.status
+                } />
+              </div>
+              <.evidence message={m} />
+            </li>
+          </ul>
+        </section>
+        <section id="acoes" class="history">
+          <h2>Ações <span class="count">{length(@member.actions)}</span></h2>
+          <p :if={@member.actions == []} class="empty">Nenhuma ação.</p>
+          <ul :if={@member.actions != []} class="feed">
+            <li :for={a <- @member.actions} id={"action-#{a.id}"} class="entry">
+              <div class="entry-title">
+                <strong>{kind_label(a.kind)}</strong><.status_badge status={a.status} />
+              </div>
+              <time datetime={DateTime.to_iso8601(a.inserted_at)}>{format_time(a.inserted_at)}</time>
+              <p :if={a.error} class="error-detail">{a.error}</p>
+            </li>
+          </ul>
+        </section>
       </div>
     </Layouts.app>
     """
