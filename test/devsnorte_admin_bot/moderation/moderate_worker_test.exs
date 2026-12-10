@@ -186,6 +186,36 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
       assert Repo.all(Action) == []
     end
 
+    test "a sales flag can clear a price question or queue an offer for human review" do
+      stub_jev(Keyword.merge(@low, category: :sales, sales: 0.9))
+
+      question = ingest(%{"text" => "Esse monitor por 650 vale a pena?"})
+
+      stub_claude(
+        verdict(%{
+          "violation" => false,
+          "category" => "none",
+          "reason_pt" => "Pede uma opinião sobre o preço."
+        })
+      )
+
+      assert :ok = run(question)
+      assert message(question).status == :ok
+
+      offer = ingest(%{"text" => "Meu monitor tá à venda, entrego em Belém."})
+
+      stub_claude(
+        verdict(%{"category" => "sales", "reason_pt" => "Oferece um monitor ao grupo."})
+      )
+
+      assert :ok = run(offer)
+      assert message(offer).status == :review
+
+      assert Repo.all(Infringement) == []
+      assert Repo.all(Action) == []
+      refute_enqueued(worker: ActionWorker)
+    end
+
     test "first conduct strike deletes the message only" do
       id = ingest()
       assert :ok = conduct_flow(id)

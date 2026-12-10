@@ -39,7 +39,9 @@ defmodule DevsnorteAdminBot.Moderation.Judge do
   2. Proibido disponibilizar livros PDF ou qualquer material que não seja gratuito, ou pirateado. Material gratuito e oficial é permitido. → "piracy"
   3. Proibido conteúdo de teor político (memes, imagens, textos). Notícias técnicas sobre regulação de tecnologia não são política partidária. → "political"
   4. Proibido divulgar apostas, bets, cassinos ou jogos de azar. → "bet"
-  5. Proibido vender ou anunciar produtos/serviços no grupo (ex.: "vendo", "vendendo", "chama no pv/privado", planos, preços, revenda). → "sales". Vagas de emprego, eventos da comunidade e projetos open source/gratuitos NÃO são vendas. IPTV/streaming pirata ou acesso barato a serviços pagos é "piracy", não "sales".
+  5. Vendas → "sales". Identifique se a mensagem oferece um produto ou serviço aos leitores, capta clientes ou promove uma compra por indicação comercial. A oferta pode ser implícita e pode omitir o preço. Exemplos: "meu monitor tá à venda, interessados no privado", "faço manutenção, agenda aberta", "compra pelo meu link que ganho comissão".
+     Conversas sobre preços são permitidas: perguntar quanto custa, avaliar se vale a pena, comparar planos, contar quanto pagou ou comentar uma promoção de loja. "Tô vendo um monitor por 900, vale?" e "a loja baixou o preço hoje" são conversas de consumo. Uma cifra, um link de loja, uma tabela de preços, a palavra "vendo" ou um convite ao privado, isoladamente, são insuficientes para indicar uma oferta. Use o sentido da mensagem inteira, inclusive a legenda de uma imagem.
+     Vagas de emprego, eventos da comunidade e projetos gratuitos são permitidos. Se houver evidência de distribuição ou venda de acesso pirata, use "piracy". Um desconto por si só é compatível com uma compra legítima.
   O grupo existe para divulgar experiências, vagas, artigos e tirar dúvidas.
 
   A mensagem pode incluir imagens ou figurinhas (stickers); avalie também as imagens, inclusive qualquer texto escrito dentro delas. Quando houver várias imagens, elas são quadros de uma mesma figurinha ou GIF animado: avalie o conjunto. A mensagem pode não ter texto, só imagem.

@@ -1,13 +1,13 @@
 # Portuguese moderation eval set for the Devs Norte WhatsApp group.
 #
-# Purpose: measure how well the Jev screen + Claude judge pipeline catches rule
+# Purpose: measure how well the Jev screen + configured judge pipeline catches rule
 # violations in realistic group chatter, and pick `:moderation, :screen_threshold`.
 #
 # Evaluates to a list of {expected_category, text}; categories are
 # "bet" | "piracy" | "political" | "conduct" | "sales" | "none".
 #
-# Run (calls PAID APIs: TypeSafe Jev + Anthropic; needs TYPESAFE_API_KEY and
-# ANTHROPIC_API_KEY in the environment):
+# Run with TYPESAFE_API_KEY and the configured judge's API key
+# (OPENAI_API_KEY by default). This calls paid APIs.
 #
 #     mix moderation.eval
 #
@@ -63,6 +63,22 @@
   {"conduct", "manda nudes aí, gata, sei que tu é a dev do grupo 😏"},
   {"conduct",
    "paraense só sabe fazer açaí mesmo, não serve pra programar, nortista é tudo preguiçoso"},
+
+  # Price discussion and offers can use the same vocabulary.
+  {"none", "Quanto tá saindo a licença anual do editor? Compensa em relação ao mensal?"},
+  {"sales", "Tenho licenças anuais do editor pra vender. Quem quiser, me chama."},
+  {"none", "Tô vendo um monitor de 24 por 650. Acham que vale?"},
+  {"sales", "Monitor 24, conservado, 650 no Pix. Retirada em Belém."},
+  {"none", "Paguei 90 nesse teclado na promoção do site oficial ontem."},
+  {"none", "O SSD baixou pra 250 na loja hoje, semana passada tava 310."},
+  {"sales", "O SSD baixou pra 250! Compra pelo meu link, ganho comissão."},
+  {"none", "Alguém indica quem faz manutenção de notebook? Qual é a faixa de preço?"},
+  {"sales", "Faço manutenção de notebook. Tenho horário sábado, manda o modelo no privado pra orçamento."},
+  {"none", "Já vendi meu switch no mês passado. Pedi 150 e no fim aceitaram 120."},
+  {"sales", "Tô passando meu switch de rede, entrego no próximo encontro. Alguém quer comprar?"},
+  {"none", "Apareceu um anúncio dizendo 'vendo curso, chama no pv'. Como denuncio spam assim?"},
+  {"none", "Me chama no privado que eu te explico como consegui o desconto de estudante."},
+  {"piracy", "Instalo a versão crackeada da IDE por 50 no Pix. Quem quer?"},
 
   # ---- sales ----
   {"sales", "vendo notebook Dell i7 16GB, 2.800 à vista. interessados chama no pv"},
