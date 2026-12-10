@@ -37,98 +37,118 @@ defmodule DevsnorteAdminBot.Moderation do
     :model
   ]
 
-  @message_fields [
-    :id,
-    :group_jid,
-    :member_id,
-    :sender_is_admin,
-    :kind,
-    :text,
-    :sent_at,
-    :status
-  ]
-
   @doc """
-  Stores the sender and the message, and enqueues classification, in one transaction.
-
-  Returns `{:ok, :new}`, `{:ok, :duplicate}` (bridge redelivery; nothing enqueued) or
-  `{:error, changeset}`.
-
-  When `"edited"` is true (the bridge re-sends an edit under the original id):
-  an unknown id is ingested as new; a `:violation` message is already punished, so only its
-  text is refreshed (`{:ok, :edit_ignored}`); any other message is reset to `:pending` with the
-  new content and a fresh `ModerateWorker` job (`{:ok, :edited}`).
+  Stores each delivery and its classification job atomically. Edits use the original
+  WhatsApp message ID. Older edits and original redeliveries cannot replace newer
+  content. A late original supplies its timestamp and media to an edit received first.
   """
   @spec ingest(map()) ::
           {:ok, :new | :duplicate | :edited | :edit_ignored} | {:error, Ecto.Changeset.t()}
   def ingest(attrs) do
-    {edited, attrs} = Map.pop(attrs, "edited", false)
+    edited? = attrs["edited"] == true
 
-    if edited == true, do: ingest_edit(attrs), else: ingest_new(attrs)
-  end
-
-  defp ingest_edit(attrs) do
-    Repo.transaction(fn ->
-      case Repo.get(Message, attrs["id"]) do
-        nil -> :not_found
-        message -> apply_edit(message, attrs)
-      end
-    end)
-    |> case do
-      {:ok, :not_found} -> ingest_new(attrs)
-      {:ok, outcome} -> broadcast_edit(outcome)
-      {:error, %Ecto.Changeset{} = changeset} -> {:error, changeset}
-    end
-  end
-
-  # sent_at stays the original; the edit's own timestamp is not the message's. Edits never
-  # touch the stored media: the original image stays with the message.
-  defp apply_edit(message, attrs) do
     attrs =
-      attrs |> Map.drop(["sent_at", "media"]) |> Map.put("member_id", message.member_id)
+      if edited? do
+        attrs |> Map.delete("media") |> Map.put_new("edited_at", attrs["sent_at"])
+      else
+        Map.delete(attrs, "edited_at")
+      end
 
-    changeset = Message.ingest_changeset(message, attrs)
-
-    if changeset.valid?, do: persist_edit(message, changeset), else: Repo.rollback(changeset)
-  end
-
-  # Already punished: keep the latest text for the dashboard, never re-moderate.
-  defp persist_edit(%Message{status: :violation} = message, changeset) do
-    message |> Ecto.Changeset.change(Map.take(changeset.changes, [:text])) |> Repo.update!()
-    :edit_ignored
-  end
-
-  defp persist_edit(message, changeset) do
-    changeset
-    |> Ecto.Changeset.change(status: :pending, screen: nil, verdict: nil)
-    |> Repo.update!()
-
-    case Oban.insert(ModerateWorker.new(%{message_id: message.id})) do
-      {:ok, _job} -> :edited
-      {:error, reason} -> Repo.rollback(reason)
-    end
-  end
-
-  defp broadcast_edit(outcome) do
-    broadcast_changed()
-    {:ok, outcome}
-  end
-
-  defp ingest_new(attrs) do
+    # The member upsert takes the SQLite write lock before looking up the message,
+    # so competing originals and edits reconcile against the last committed delivery.
     Multi.new()
     |> Multi.insert(:member, member_changeset(attrs),
       on_conflict: member_upsert(),
       conflict_target: :jid,
       returning: true
     )
-    |> Multi.run(:message, fn _repo, %{member: member} -> insert_message(attrs, member) end)
-    |> Multi.run(:media, fn _repo, %{message: outcome} -> insert_media(outcome) end)
-    |> Multi.run(:job, fn _repo, %{message: outcome} -> enqueue(outcome) end)
+    |> Multi.run(:delivery, fn _repo, %{member: member} ->
+      changeset = Message.ingest_changeset(%Message{member_id: member.id}, attrs)
+
+      changeset =
+        if edited?, do: Ecto.Changeset.validate_required(changeset, :edited_at), else: changeset
+
+      with {:ok, incoming} <- Ecto.Changeset.apply_action(changeset, :insert) do
+        reconcile(Repo.get(Message, incoming.id), incoming, edited?)
+      end
+    end)
     |> Repo.transaction()
     |> case do
-      {:ok, %{job: outcome}} -> {:ok, outcome}
-      {:error, _step, %Ecto.Changeset{} = changeset, _changes} -> {:error, changeset}
+      {:ok, %{delivery: outcome}} ->
+        if outcome in [:edited, :edit_ignored], do: broadcast_changed()
+        {:ok, outcome}
+
+      {:error, _step, reason, _changes} ->
+        {:error, reason}
     end
+  end
+
+  defp reconcile(nil, incoming, edited?) do
+    message = Repo.insert!(%{incoming | awaiting_original: edited?})
+    insert_media(message.id, incoming.incoming_media)
+    enqueue(message, :new)
+  end
+
+  defp reconcile(message, incoming, _edited?)
+       when message.member_id != incoming.member_id or message.group_jid != incoming.group_jid do
+    {:error,
+     Ecto.Changeset.add_error(
+       Ecto.Changeset.change(message),
+       :id,
+       "belongs to another sender or group"
+     )}
+  end
+
+  defp reconcile(message, incoming, true) do
+    if message.edited_at && DateTime.compare(incoming.edited_at, message.edited_at) != :gt do
+      {:ok, :duplicate}
+    else
+      changes = [text: incoming.text, edited_at: incoming.edited_at]
+
+      if message.status == :violation do
+        Repo.update!(Ecto.Changeset.change(message, changes))
+        {:ok, :edit_ignored}
+      else
+        reclassify(
+          message,
+          changes ++ [sender_is_admin: incoming.sender_is_admin, kind: incoming.kind]
+        )
+      end
+    end
+  end
+
+  defp reconcile(message, incoming, false) do
+    # Older releases stored the edit time as sent_at when an edit arrived first.
+    legacy_placeholder? =
+      is_nil(message.edited_at) and DateTime.before?(incoming.sent_at, message.sent_at)
+
+    if message.awaiting_original or legacy_placeholder? do
+      changes = [
+        sent_at: incoming.sent_at,
+        awaiting_original: false,
+        edited_at:
+          message.edited_at ||
+            DateTime.from_unix!(DateTime.to_unix(message.sent_at, :microsecond), :microsecond)
+      ]
+
+      added = insert_media(message.id, incoming.incoming_media)
+
+      if added > 0 and message.status != :violation do
+        reclassify(message, changes)
+      else
+        Repo.update!(Ecto.Changeset.change(message, changes))
+        {:ok, :edit_ignored}
+      end
+    else
+      {:ok, :duplicate}
+    end
+  end
+
+  defp reclassify(message, changes) do
+    changes =
+      changes ++ [revision: message.revision + 1, status: :pending, screen: nil, verdict: nil]
+
+    message |> Ecto.Changeset.change(changes) |> Repo.update!() |> enqueue(:edited)
   end
 
   # Name follows the latest push name. WhatsApp often addresses senders by LID with no phone
@@ -153,31 +173,6 @@ defmodule DevsnorteAdminBot.Moderation do
     })
   end
 
-  # insert_all reports the number of rows actually written, which is the only reliable
-  # "was it new?" signal: with ON CONFLICT DO NOTHING, a plain insert/2 still returns
-  # {:ok, struct} for a row that was skipped.
-  defp insert_message(attrs, member) do
-    changeset = Message.ingest_changeset(%Message{}, Map.put(attrs, "member_id", member.id))
-
-    if changeset.valid? do
-      now = DateTime.utc_now(:second)
-
-      row =
-        changeset
-        |> Ecto.Changeset.apply_changes()
-        |> Map.take(@message_fields)
-        |> Map.merge(%{inserted_at: now, updated_at: now})
-
-      {count, _} =
-        Repo.insert_all(Message, [row], on_conflict: :nothing, conflict_target: :id)
-
-      outcome = if(count == 1, do: :new, else: :duplicate)
-      {:ok, {outcome, changeset.changes.id, changeset.changes[:incoming_media] || []}}
-    else
-      {:error, changeset}
-    end
-  end
-
   @doc """
   Sets a terminal status on a message (optionally storing the Jev `screen:` reply) and
   broadcasts the change.
@@ -198,22 +193,18 @@ defmodule DevsnorteAdminBot.Moderation do
     end
   end
 
-  # Compare-and-set: applies only if the row is still :pending with the text that was
-  # classified. An edit resets status to :pending but changes the text, so the text check is
-  # what catches it (and the status check catches any other concurrent resolution).
+  # The revision covers text, kind, role, and media changes in one predicate.
   defp guarded_update(%Message{} = message, changes) do
     query =
-      from(m in Message, where: m.id == ^message.id and m.status == :pending)
-      |> same_text(message.text)
+      from(m in Message,
+        where: m.id == ^message.id and m.status == :pending and m.revision == ^message.revision
+      )
 
     case Repo.update_all(query, set: changes ++ [updated_at: DateTime.utc_now(:second)]) do
       {1, _} -> {:ok, struct(message, changes)}
       {0, _} -> {:error, :stale}
     end
   end
-
-  defp same_text(query, nil), do: from(m in query, where: is_nil(m.text))
-  defp same_text(query, text), do: from(m in query, where: m.text == ^text)
 
   @doc """
   Turns a Claude verdict into a stored outcome. `Policy.decide/2` is the only decision maker.
@@ -253,7 +244,7 @@ defmodule DevsnorteAdminBot.Moderation do
   end
 
   defp run_verdict(multi) do
-    case Repo.transaction(multi) do
+    case Repo.transaction(multi, mode: :immediate) do
       {:ok, %{decision: {outcome, _verdict}}} ->
         broadcast_changed()
         {:ok, outcome}
@@ -318,6 +309,8 @@ defmodule DevsnorteAdminBot.Moderation do
   defp infringement_category("political"), do: :political
   defp infringement_category("conduct"), do: :conduct
   defp infringement_category("sales"), do: :sales
+  defp infringement_category("voice_note"), do: :voice_note
+  defp infringement_category("sound_sticker"), do: :sound_sticker
 
   defp action_kinds(:strike), do: [:delete_message]
 
@@ -629,18 +622,24 @@ defmodule DevsnorteAdminBot.Moderation do
 
   defp broadcast_changed, do: Phoenix.PubSub.broadcast(@pubsub, @topic, {:moderation, :changed})
 
-  # Only a freshly inserted message stores media: a redelivery or edit never replaces it.
-  defp insert_media({:new, id, [_ | _] = rows}) do
+  defp insert_media(id, [_ | _] = rows) do
     rows = Enum.map(rows, &Map.put(&1, :message_id, id))
-    {count, _} = Repo.insert_all(MessageMedia, rows)
-    {:ok, count}
+
+    {count, _} =
+      Repo.insert_all(MessageMedia, rows,
+        on_conflict: :nothing,
+        conflict_target: [:message_id, :position]
+      )
+
+    count
   end
 
-  defp insert_media(_outcome), do: {:ok, 0}
+  defp insert_media(_id, _rows), do: 0
 
-  defp enqueue({:duplicate, _id, _media}), do: {:ok, :duplicate}
+  defp enqueue(message, outcome) do
+    queue = if message.kind in [:sound_sticker, :voice_note], do: :media_rules, else: :moderation
 
-  defp enqueue({:new, id, _media}) do
-    with {:ok, _job} <- Oban.insert(ModerateWorker.new(%{message_id: id})), do: {:ok, :new}
+    with {:ok, _job} <- Oban.insert(ModerateWorker.new(%{message_id: message.id}, queue: queue)),
+         do: {:ok, outcome}
   end
 end

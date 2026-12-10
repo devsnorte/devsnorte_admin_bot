@@ -162,16 +162,17 @@ The judge is provider-agnostic. Each provider implements `complete(system, user,
   - It requires `stop_reason == "end_turn"`.
 
 ### Workers
-- **`moderate_worker.ex`** runs on queue `moderation` (concurrency 1, 10 attempts).
+- **`moderate_worker.ex`** uses the `moderation` and `media_rules` queues (one worker each, 10 attempts).
   - It does nothing unless the message is `:pending`.
   - Admin senders are marked `:skipped`.
-  - It then routes:
+  - In the configured Devs Norte group, each member voice note or sound sticker records one strike and queues deletion on its first delivery. Unknown roles go to review.
+  - Remaining content takes these paths:
     - **No media:** blank text is skipped. Otherwise Screen runs, and if it flags the message, Judge runs.
     - **Has media:** Judge runs on the text plus the images. Jev is skipped and `screen` stays nil.
   - Errors cause a retry. Only the final attempt marks the message `:error`, so a failure never punishes or marks a message ok.
 - **`action_worker.ex`** runs on queue `actions` (concurrency 1, 5 attempts).
   - If enforcement is off, the action is marked `:skipped`.
-  - Otherwise it calls `Bridge.delete_message/3` or `Bridge.remove_member/2`.
+  - Enabled actions call `Bridge.delete_message/3` or `Bridge.remove_member/2` according to the enforcement mode and group.
   - A successful remove marks the member `:removed` in the same transaction.
   - After the final attempt the action is marked `:failed`. It can be retried from the Activity page.
 
@@ -183,7 +184,7 @@ The judge is provider-agnostic. Each provider implements `complete(system, user,
 | `access_auth.ex` | Cloudflare Access JWT, as a plug and as `on_mount(:admin)`. `:disabled` mode means `dev@localhost`. |
 | `router.ex` | `live_session :admin` with `[AccessAuth, Chrome]`: `/`, `/members/:id`, `/review`, `/activity`. `GET /media/:message_id/:position` uses the `:admin_media` pipeline, which has no `accepts`. |
 | `chrome.ex` | Shared `on_mount` that assigns `review_count`, `enforcement` and async `bridge` health, and subscribes to PubSub. |
-| `components/components.ex` | `app/1` shell (nav, enforcement and bridge banners), `message_media/1`, labels, Portuguese `error_message/1`. |
+| `components/components.ex` | `message_media/1`, labels and Portuguese `error_message/1`. `components/layouts.ex` owns the dashboard shell and banners. |
 | `controllers/media_controller.ex` | Serves blobs with `cache-control: private` and `nosniff`. |
 | `live/*_live.ex` | MembersLive, MemberLive (void, ban), ReviewLive (confirm, dismiss), ActivityLive (retry). |
 
@@ -191,10 +192,10 @@ The judge is provider-agnostic. Each provider implements `complete(system, user,
 | File | Purpose |
 |------|---------|
 | `main.go` | Subcommands `link` (QR, or a pairing code with `PAIR_PHONE`; waits for Connected and OfflineSyncCompleted), `groups`, and `serve`. `handleMessage` filters non-group, unwatched and `IsFromMe` messages. Edits are forwarded under the original id with no media. |
-| `extract.go` | `extract` returns (kind, text, ok) for text, image, sticker, GIF and captioned video or document. Everything else is dropped. Also `resolvePhone` (LID to phone) and `parseWatchGroups`. |
+| `extract.go` | `extract` returns (kind, text, ok) for text, image, sticker, sound sticker, push-to-talk voice note, GIF and captioned video or document. Everything else is dropped. Also `resolvePhone` (LID to phone) and `parseWatchGroups`. |
 | `forward.go` | Signed POST. Backoff from 1s to 60s, 10 attempts, then LOST. Never follows redirects. 4xx other than 408 or 429 is permanent. |
 | `api.go` | `/health`, `/actions/delete` (`BuildRevoke`), `/actions/remove`. HMAC check, in-memory replay cache, 64 KiB body cap, watched-group check. |
-| `admins.go` | Admin cache with a 10 minute TTL. `isAdmin` returns `*bool`, where nil means unknown. Invalidated on `GroupInfo`. |
+| `admins.go` | Admin cache with a 10 minute TTL. `isAdmin` returns `*bool`, where nil means unknown. Invalidated on `GroupInfo` and reconnect. |
 | `media.go` | `fetchMedia` is best-effort and capped at 5 MiB. Static images pass through. GIF and mp4 go to ffmpeg (`FFMPEG_PATH`, fps 4, 512px, 20s timeout); WebP goes to `webpanim.go`. At most 3 JPEG frames (first, middle, last). |
 | `webpanim.go` | Pure-Go animated WebP compositor (ffmpeg 8.1.1 can't decode ANMF). Caps 4096² and 300 frames. Recovers from decoder panics. |
 | `hmac.go` | `sign` and `verify`, the same scheme as `Signature`. |
@@ -253,7 +254,8 @@ sequenceDiagram
 | Variable | Meaning |
 |---|---|
 | `PHX_SERVER`, `PORT`, `PHX_HOST`, `SECRET_KEY_BASE`, `DATABASE_PATH`, `POOL_SIZE`, `DNS_CLUSTER_QUERY` | Standard Phoenix settings. |
-| `ENFORCEMENT` | `on` sends real actions. Anything else marks them skipped. |
+| `ENFORCEMENT` | `group_media` deletes voice notes and sound stickers, `sound_stickers` deletes sound stickers, and `on` enables all policies. `off` simulates actions. |
+| `LIVE_GROUP_JID` | Exact Devs Norte group ID for voice notes and sound stickers. |
 | `JUDGE_PROVIDER` | `openai` (the default) or `anthropic`. Any other value raises. |
 | `JUDGE_MODEL` | Optional model override. |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `TYPESAFE_API_KEY` | Provider keys. |

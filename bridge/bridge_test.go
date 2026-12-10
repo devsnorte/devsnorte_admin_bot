@@ -70,12 +70,15 @@ func TestExtract(t *testing.T) {
 		{"image caption", &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: proto.String("foto")}}, "image", str("foto"), true},
 		{"image no caption", &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}}, "image", nil, true},
 		{"sticker", &waE2E.Message{StickerMessage: &waE2E.StickerMessage{}}, "sticker", nil, true},
+		{"silent animated sticker", animatedSticker("image/webp"), "sticker", nil, true},
+		{"empty audio sticker wrapper", &waE2E.Message{AudioStickerMessage: &waE2E.FutureProofMessage{}}, "", nil, false},
 		{"video caption", &waE2E.Message{VideoMessage: &waE2E.VideoMessage{Caption: proto.String("v")}}, "other", str("v"), true},
 		{"document caption", &waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{Caption: proto.String("d")}}, "other", str("d"), true},
 		{"skdm only", &waE2E.Message{SenderKeyDistributionMessage: &waE2E.SenderKeyDistributionMessage{}}, "", nil, false},
 		{"protocol", &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{}}, "", nil, false},
 		{"reaction", &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{}}, "", nil, false},
-		{"audio", &waE2E.Message{AudioMessage: &waE2E.AudioMessage{}}, "", nil, false},
+		{"voice note", &waE2E.Message{AudioMessage: &waE2E.AudioMessage{PTT: proto.Bool(true)}}, "voice_note", nil, true},
+		{"audio file", &waE2E.Message{AudioMessage: &waE2E.AudioMessage{}}, "", nil, false},
 		{"empty", &waE2E.Message{}, "", nil, false},
 		{"nil", nil, "", nil, false},
 	}
@@ -183,12 +186,47 @@ func TestAdminCache(t *testing.T) {
 	}
 	failing = true
 	clock = clock.Add(adminTTL + time.Second)
-	is(true, admin) // stale entry served when refresh fails
+	for _, id := range []types.JID{admin, member} {
+		if got := c.isAdmin(ctx, group, id); got != nil {
+			t.Fatalf("expired role returned after refresh failure for %s", id)
+		}
+	}
 
 	// No entry at all and fetch failing: unknown, not "not admin".
 	c.invalidate(group)
 	if got := c.isAdmin(ctx, group, admin); got != nil {
 		t.Errorf("unknown expected nil, got %t", *got)
+	}
+}
+
+func TestGroupChangeDuringRoleRefreshReturnsUnknown(t *testing.T) {
+	group := types.NewJID("1", types.GroupServer)
+	var c *adminCache
+	c = newAdminCache(func(context.Context, types.JID) (*types.GroupInfo, error) {
+		c.invalidate(group)
+		return &types.GroupInfo{}, nil
+	})
+	if role := c.isAdmin(context.Background(), group, types.NewJID("2", types.HiddenUserServer)); role != nil {
+		t.Fatal("used a role list invalidated while fetching")
+	}
+}
+
+func TestMediaAndVoiceNotesUseSeparateBoundedQueues(t *testing.T) {
+	b := testBridge(false, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	b.ctx = ctx
+	b.messages = make(chan *events.Message, 1)
+	b.mediaMessages = make(chan *events.Message, 1)
+
+	picture := msgEvent(imageMsg("image/jpeg", 4))
+	voice := msgEvent(&waE2E.Message{AudioMessage: &waE2E.AudioMessage{PTT: proto.Bool(true)}})
+	b.handleMessage(picture)
+	b.handleMessage(voice)
+	cancel()
+	b.handleMessage(voice) // a full queue unblocks on shutdown
+	if <-b.mediaMessages != picture || <-b.messages != voice {
+		t.Fatal("voice note was queued behind media decoding")
 	}
 }
 
@@ -356,6 +394,7 @@ func TestBuildDropsSKDMOnly(t *testing.T) {
 func TestBuildEdit(t *testing.T) {
 	b := testBridge(false, nil)
 	edit := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
+		TimestampMS:   proto.Int64(now.UnixMilli() + 123),
 		Key:           &waCommon.MessageKey{ID: proto.String("ORIG")},
 		EditedMessage: &waE2E.Message{Conversation: proto.String("aposta aqui")},
 	}}
@@ -363,6 +402,9 @@ func TestBuildEdit(t *testing.T) {
 	e.Info.ID = "EDITID"
 	e.IsEdit = true
 	msg, ok := b.build(context.Background(), e)
+	if msg.EditedAt != time.UnixMilli(now.UnixMilli()+123).UTC().Format(time.RFC3339Nano) {
+		t.Fatalf("protocol edit timestamp lost: %s", msg.EditedAt)
+	}
 	if !ok || msg.ID != "ORIG" || !msg.Edited || msg.Text == nil || *msg.Text != "aposta aqui" {
 		t.Errorf("edit: ok=%t %+v", ok, msg)
 	}

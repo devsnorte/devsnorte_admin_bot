@@ -3,5 +3,4 @@
 *.db-*
 .env
 wa-bridge
-Dockerfile
 .dockerignore

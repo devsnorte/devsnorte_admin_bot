@@ -124,8 +124,43 @@ defmodule DevsnorteAdminBot.ModerationTest do
                  attrs(%{"kind" => "image", "text" => "legenda", "edited" => true})
                )
 
-      assert {:ok, :edited} = Moderation.ingest(attrs(%{"edited" => true, "media" => nil}))
+      assert {:ok, :edited} =
+               Moderation.ingest(
+                 attrs(%{"edited" => true, "media" => nil, "sent_at" => "2026-11-03T12:01:00Z"})
+               )
+
       assert [%{data: "a"}] = Moderation.list_media("3EB0A1")
+    end
+
+    test "a late original restores images once and preserves the newest edit" do
+      edit =
+        attrs(%{
+          "kind" => "image",
+          "edited" => true,
+          "text" => "newest",
+          "edited_at" => "2026-11-03T12:05:00.500Z",
+          "sent_at" => "2026-11-03T12:05:00Z"
+        })
+
+      assert {:ok, :new} = Moderation.ingest(edit)
+      old = Repo.get!(Message, "3EB0A1")
+
+      assert {:ok, :duplicate} =
+               Moderation.ingest(
+                 Map.merge(edit, %{"text" => "older", "edited_at" => "2026-11-03T12:05:00.100Z"})
+               )
+
+      original = attrs(%{"kind" => "image", "media" => [item("photo")]})
+      assert {:ok, :edited} = Moderation.ingest(original)
+      assert {:ok, :duplicate} = Moderation.ingest(original)
+      assert {:ok, :duplicate} = Moderation.ingest(edit)
+      assert [%{data: "photo"}] = Moderation.list_media(old.id)
+
+      assert %{text: "newest", sent_at: ~U[2026-11-03 12:00:00Z], awaiting_original: false} =
+               Repo.reload!(old)
+
+      assert {:ok, :stale} = Moderation.finish(old, :skipped)
+      assert [_, _] = all_enqueued(worker: ModerateWorker)
     end
 
     test "an edit never replaces the stored media" do

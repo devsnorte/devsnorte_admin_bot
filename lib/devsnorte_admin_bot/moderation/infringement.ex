@@ -4,7 +4,9 @@ defmodule DevsnorteAdminBot.Moderation.Infringement do
   alias DevsnorteAdminBot.Moderation.{Member, Message}
 
   schema "infringements" do
-    field :category, Ecto.Enum, values: [:bet, :piracy, :political, :conduct, :sales]
+    field :category, Ecto.Enum,
+      values: [:bet, :piracy, :political, :conduct, :sales, :sound_sticker, :voice_note]
+
     field :reason, :string
     field :created_by, :string
     field :voided_at, :utc_datetime

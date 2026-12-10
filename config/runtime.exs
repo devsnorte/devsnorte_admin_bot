@@ -25,7 +25,17 @@ config :devsnorte_admin_bot, DevsnorteAdminBotWeb.Endpoint,
 
 # Secrets come from the environment (.env via direnv locally). Never commit them.
 if config_env() != :test do
-  config :devsnorte_admin_bot, :moderation, enforcement: System.get_env("ENFORCEMENT") == "on"
+  enforcement =
+    case System.get_env("ENFORCEMENT") do
+      "on" -> true
+      "sound_stickers" -> :sound_stickers
+      "group_media" -> :group_media
+      _ -> false
+    end
+
+  config :devsnorte_admin_bot, :moderation,
+    enforcement: enforcement,
+    live_group_jid: String.trim(System.get_env("LIVE_GROUP_JID", ""))
 
   judge_provider =
     case System.get_env("JUDGE_PROVIDER", "openai") do
@@ -34,7 +44,7 @@ if config_env() != :test do
       other -> raise "JUDGE_PROVIDER must be \"openai\" or \"anthropic\", got: #{inspect(other)}"
     end
 
-  judge_model = System.get_env("JUDGE_MODEL")
+  judge_model = String.trim(System.get_env("JUDGE_MODEL", ""))
 
   config :devsnorte_admin_bot, :judge,
     provider: judge_provider,
@@ -43,7 +53,7 @@ if config_env() != :test do
       anthropic: [api_key: System.get_env("ANTHROPIC_API_KEY")]
     ]
 
-  if judge_model do
+  if judge_model != "" do
     config :devsnorte_admin_bot, :judge, providers: [{judge_provider, [model: judge_model]}]
   end
 

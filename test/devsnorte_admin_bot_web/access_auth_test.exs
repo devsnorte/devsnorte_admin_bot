@@ -83,12 +83,24 @@ defmodule DevsnorteAdminBotWeb.AccessAuthTest do
   end
 
   describe "on_mount(:admin)" do
-    defp mount(session), do: AccessAuth.on_mount(:admin, %{}, session, %Phoenix.LiveView.Socket{})
+    defp mount(session) do
+      socket = %Phoenix.LiveView.Socket{private: %{lifecycle: %Phoenix.LiveView.Lifecycle{}}}
+      AccessAuth.on_mount(:admin, %{}, session, socket)
+    end
+
     defp session(exp), do: %{"admin_email" => "a@b.c", "admin_exp" => exp}
 
     test "cloudflare mode mounts while the token has not expired" do
       assert {:cont, socket} = mount(session(System.system_time(:second) + 60))
       assert socket.assigns.admin_email == "a@b.c"
+    end
+
+    test "moderation events require a fresh session on an already mounted socket" do
+      assert {:cont, socket} = mount(session(System.system_time(:second) + 60))
+      assert {:cont, _} = Phoenix.LiveView.Lifecycle.handle_event("retry", %{}, socket)
+      expired = Phoenix.Component.assign(socket, :admin_exp, System.system_time(:second) - 1)
+      assert {:halt, halted} = Phoenix.LiveView.Lifecycle.handle_event("retry", %{}, expired)
+      assert {:redirect, %{to: "/"}} = halted.redirected
     end
 
     test "cloudflare mode redirects to / once the token has expired" do

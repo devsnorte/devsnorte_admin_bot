@@ -11,7 +11,7 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorker do
   use Oban.Worker, queue: :moderation, max_attempts: 10
 
   alias DevsnorteAdminBot.Moderation
-  alias DevsnorteAdminBot.Moderation.{Judge, Message, Screen}
+  alias DevsnorteAdminBot.Moderation.{Judge, Message, Policy, Screen}
   alias DevsnorteAdminBot.Repo
 
   @impl Oban.Worker
@@ -22,11 +22,7 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorker do
   defp process(%Message{status: status}, _job) when status != :pending, do: :ok
 
   defp process(message, job) do
-    if message.sender_is_admin == true do
-      finish(message, :skipped)
-    else
-      route(message, Moderation.list_media(message.id), job)
-    end
+    classify_pending(message, job)
   rescue
     exception ->
       # finish/3 is compare-and-set on the classified message, so an edit that landed
@@ -34,6 +30,33 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorker do
       if job.attempt >= job.max_attempts, do: Moderation.finish(message, :error)
       reraise exception, __STACKTRACE__
   end
+
+  defp classify_pending(%Message{sender_is_admin: true} = message, _job),
+    do: finish(message, :skipped)
+
+  defp classify_pending(%Message{kind: kind} = message, job)
+       when kind in [:sound_sticker, :voice_note] do
+    if Policy.live_group?(message.group_jid) do
+      verdict = %{
+        "violation" => true,
+        "category" => Atom.to_string(kind),
+        "confidence" => "high",
+        "reason_pt" => media_reason(kind)
+      }
+
+      case Moderation.apply_verdict(message, nil, verdict, "bot") do
+        {:ok, _outcome} -> :ok
+        {:error, reason} -> fail(message, job, reason)
+      end
+    else
+      finish(message, :skipped)
+    end
+  end
+
+  defp classify_pending(message, job), do: route(message, Moderation.list_media(message.id), job)
+
+  defp media_reason(:sound_sticker), do: "Figurinha com som no grupo."
+  defp media_reason(:voice_note), do: "Mensagem de voz no grupo."
 
   defp route(message, [], job) do
     if blank?(message.text), do: finish(message, :skipped), else: classify(message, job)

@@ -28,6 +28,7 @@ config :phoenix,
   sort_verified_routes_query_params: true
 
 config :devsnorte_admin_bot, Oban, testing: :manual
+config :devsnorte_admin_bot, :moderation, live_group_jid: "120363@g.us"
 
 config :devsnorte_admin_bot, :judge,
   providers: [openai: [api_key: "test"], anthropic: [api_key: "test"]],

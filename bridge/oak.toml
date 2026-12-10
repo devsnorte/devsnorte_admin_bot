@@ -1,0 +1,17 @@
+app = "devsnorte-wa"
+
+[build]
+dockerfile = "Dockerfile"
+
+[env]
+PHOENIX_URL = "http://devsnorte-admin-bot.internal:4000"
+DB_PATH = "/data/wa.db"
+WAIT_FOR_LINK = "true"
+
+[[mounts]]
+volume = "session"
+destination = "/data"
+
+[vm]
+memory_mb = 384
+cpus = 1

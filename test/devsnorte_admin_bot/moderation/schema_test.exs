@@ -13,11 +13,10 @@ defmodule DevsnorteAdminBot.Moderation.SchemaTest do
     {:ok, member} = insert_member()
 
     {:ok, message} =
-      %Message{}
+      %Message{member_id: member.id}
       |> Message.ingest_changeset(%{
         id: "MSG1",
         group_jid: "g@g.us",
-        member_id: member.id,
         kind: :text,
         text: "hello",
         sent_at: ~U[2026-11-04 12:00:00Z]

@@ -1,61 +1,6 @@
 defmodule DevsnorteAdminBotWeb.Components do
-  @moduledoc """
-  Shared dashboard pieces: the page shell (`app/1`: nav, banners, flash), status badges and
-  date formatting. Imported into every LiveView.
-  """
+  @moduledoc "Shared moderation dashboard components and formatting."
   use DevsnorteAdminBotWeb, :html
-
-  attr :flash, :map, required: true
-  attr :admin_email, :string, required: true
-  attr :review_count, :integer, required: true
-  attr :enforcement, :boolean, required: true
-  attr :bridge, Phoenix.LiveView.AsyncResult, required: true
-  slot :inner_block, required: true
-
-  def app(assigns) do
-    ~H"""
-    <main class="container">
-      <header class="topbar">
-        <nav>
-          <.link navigate={~p"/"}>Membros</.link>
-          <.link navigate={~p"/review"}>
-            Revisão <span :if={@review_count > 0} class="badge badge-warn">{@review_count}</span>
-          </.link>
-          <.link navigate={~p"/activity"}>Atividade</.link>
-        </nav>
-        <span class="muted">{@admin_email}</span>
-      </header>
-
-      <p :if={!@enforcement} class="banner-warn">
-        ENFORCEMENT DESLIGADO — o bot só registra o que faria
-      </p>
-      <.bridge_banner bridge={@bridge} />
-      <p :if={msg = Phoenix.Flash.get(@flash, :info)} class="banner-ok" role="status">{msg}</p>
-      <p :if={msg = Phoenix.Flash.get(@flash, :error)} class="banner-danger" role="alert">{msg}</p>
-
-      {render_slot(@inner_block)}
-    </main>
-    """
-  end
-
-  attr :bridge, Phoenix.LiveView.AsyncResult, required: true
-
-  defp bridge_banner(%{bridge: %{ok?: true, result: {:ok, %{"logged_in" => true}}}} = assigns),
-    do: ~H""
-
-  defp bridge_banner(%{bridge: %{ok?: true, result: {:ok, _health}}} = assigns) do
-    ~H"""
-    <p class="banner-danger">WhatsApp desconectado — escaneie o QR de novo (wa-bridge link)</p>
-    """
-  end
-
-  defp bridge_banner(%{bridge: %{loading: loading}} = assigns) when loading != nil, do: ~H""
-
-  defp bridge_banner(assigns) do
-    ~H"""
-    <p class="banner-danger">Bridge inacessível</p>
-    """
-  end
 
   attr :message, :map, required: true, doc: "a `Message` with `:media` preloaded"
 
@@ -105,6 +50,8 @@ defmodule DevsnorteAdminBotWeb.Components do
   def kind_label(:delete_message), do: "apagar mensagem"
   def kind_label(:remove_member), do: "remover membro"
 
+  def category_label(:sound_sticker), do: "figurinha com som"
+  def category_label(:voice_note), do: "mensagem de voz"
   def category_label(category), do: to_string(category)
 
   def format_time(nil), do: "—"

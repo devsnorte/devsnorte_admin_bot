@@ -83,6 +83,31 @@ func TestBuildStaticStickerWithMedia(t *testing.T) {
 	}
 }
 
+func TestBuildSoundStickerWithoutMediaDownload(t *testing.T) {
+	embedded := animatedSticker("image/webp")
+	embedded.StickerMessage.Audio = &waE2E.StickerMessage_AudioMessage{AudioMessage: &waE2E.AudioMessage{}}
+	wrapped := &waE2E.Message{AudioStickerMessage: &waE2E.FutureProofMessage{
+		Message: &waE2E.Message{StickerMessage: &waE2E.StickerMessage{}},
+	}}
+	for _, content := range []*waE2E.Message{embedded, wrapped} {
+		calls := 0
+		msg, ok := buildWith(content, okDownload("pixels", &calls), nil)
+		if !ok || msg.Kind != "sound_sticker" || calls != 0 || len(msg.Media) != 0 {
+			t.Fatalf("ok=%t calls=%d payload=%+v", ok, calls, msg)
+		}
+	}
+}
+
+func TestVoiceNoteCarriesOnlyMetadata(t *testing.T) {
+	msg, ok := buildWith(&waE2E.Message{AudioMessage: &waE2E.AudioMessage{PTT: proto.Bool(true)}}, func(context.Context, whatsmeow.DownloadableMessage) ([]byte, error) {
+		t.Fatal("voice notes must not be downloaded")
+		return nil, nil
+	}, nil)
+	if !ok || msg.Kind != "voice_note" || msg.Text != nil || len(msg.Media) != 0 {
+		t.Fatalf("unexpected voice note payload: %+v", msg)
+	}
+}
+
 func TestBuildAnimatedIsSlicedIntoFrames(t *testing.T) {
 	for name, c := range map[string]struct {
 		msg *waE2E.Message

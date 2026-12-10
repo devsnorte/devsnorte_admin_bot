@@ -29,6 +29,7 @@ type inboundMessage struct {
 	Text          *string `json:"text"`
 	SentAt        string  `json:"sent_at"`
 	Edited        bool    `json:"edited"`
+	EditedAt      string  `json:"edited_at,omitempty"`
 	// Media is set only for fresh image/sticker/GIF messages, never for edits: one item for a
 	// static image, up to maxFrames stills for an animated one.
 	Media []inboundMedia `json:"media,omitempty"`

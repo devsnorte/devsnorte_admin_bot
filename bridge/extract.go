@@ -22,6 +22,10 @@ func extract(m *waE2E.Message) (kind string, text *string, ok bool) {
 		return &s
 	}
 	switch {
+	case m.GetAudioStickerMessage().GetMessage() != nil || m.GetStickerMessage().GetAudioMessage() != nil:
+		return "sound_sticker", nil, true
+	case m.GetAudioMessage().GetPTT():
+		return "voice_note", nil, true
 	case m.GetConversation() != "":
 		return "text", nonEmpty(m.GetConversation()), true
 	case m.GetExtendedTextMessage() != nil:

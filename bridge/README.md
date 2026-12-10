@@ -33,11 +33,12 @@ Signature: `hex(HMAC-SHA256(secret, "<unix_ts_seconds>.<raw_body>"))`, lowercase
  "kind":"text","text":"bom dia","sent_at":"2026-11-03T12:00:00Z","edited":false}
 ```
 
-- `kind` is `text|image|sticker|other`. `other` is only used for video/document messages that have a caption (the caption is `text`).
-- **Content-only forwarding:** only conversation, extended text, image, sticker and captioned video/document are forwarded. Everything else (sender-key-distribution-only parts, protocol messages, reactions, poll updates, audio, ...) is dropped. WhatsApp delivers the key-distribution part and the content part of one message id as two separate events; forwarding the first would shadow the second in Phoenix.
+- `kind` is `text|image|sticker|sound_sticker|voice_note|other`. A WhatsApp audio-sticker wrapper or a sticker with embedded audio is forwarded as `sound_sticker` without downloading media. Standalone push-to-talk voice notes are forwarded as `voice_note` without audio data. Silent stickers follow the usual image moderation path. `other` includes GIFs and captioned videos or documents.
+- **Content-only forwarding:** only conversation, extended text, image, sticker, voice note and captioned video/document are forwarded. Everything else (sender-key-distribution-only parts, protocol messages, reactions, poll updates, ordinary audio attachments, ...) is dropped. WhatsApp delivers the key-distribution part and the content part of one message id as two separate events; forwarding the first would shadow the second in Phoenix.
 - `sender_jid` is normalised (no device part). `sender_phone` is `null` when it cannot be derived (alternate address, then the LID->phone store lookup).
-- `sender_is_admin` is `true`/`false`, or **`null` (unknown)** when the group admin list could not be fetched and nothing is cached. Phoenix should treat `null` as "needs human review", not as "not admin".
-- `edited` is always present. An edit is forwarded with the edited content under the **original** message id and `edited: true`; Phoenix should re-moderate it. Edits whose original id cannot be found are logged and not forwarded.
+- `sender_is_admin` is `true`/`false`, or **`null` (unknown)** when the group admin list could not be refreshed after expiry or invalidation. Phoenix should treat `null` as "needs human review", not as "not admin".
+- `edited` is always present. An edit is forwarded with the edited content under the **original** message id and `edited: true`. `edited_at` carries the protocol edit timestamp at millisecond precision when available. Phoenix ignores older edits. Edits whose original id cannot be found are logged and not forwarded.
+- One worker forwards ordinary events and one handles media. Their bounded queues apply backpressure when full.
 - Non-2xx and transport errors are retried with backoff 1s doubling to 60s, max 10 attempts, then logged as `LOST`. Every 4xx except 408 and 429 is permanent and dropped.
 
 **Phoenix -> Bridge** (signed the same way, 64KB body limit):

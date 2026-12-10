@@ -1,0 +1,22 @@
+app = "devsnorte-admin-bot"
+
+[build]
+dockerfile = "Dockerfile"
+
+[env]
+DATABASE_PATH = "/data/moderation.db"
+PHX_HOST = "moderacao.example.com"
+BRIDGE_URL = "http://devsnorte-wa.internal:8090"
+ENFORCEMENT = "group_media"
+
+[[services]]
+internal_port = 4000
+check.path = "/healthz"
+
+[[mounts]]
+volume = "data"
+destination = "/data"
+
+[vm]
+memory_mb = 512
+cpus = 1

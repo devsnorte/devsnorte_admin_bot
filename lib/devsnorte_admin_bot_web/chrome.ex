@@ -11,13 +11,14 @@ defmodule DevsnorteAdminBotWeb.Chrome do
   import Phoenix.LiveView, only: [assign_async: 3, attach_hook: 4, connected?: 1]
 
   alias DevsnorteAdminBot.{Bridge, Moderation}
+  alias DevsnorteAdminBot.Moderation.Policy
 
   def on_mount(:default, _params, _session, socket) do
     if connected?(socket), do: Moderation.subscribe()
 
     socket =
       socket
-      |> assign(review_count: 0, enforcement: enforcement?())
+      |> assign(review_count: 0, enforcement: Policy.enforcement())
       |> assign_async(:bridge, fn -> {:ok, %{bridge: Bridge.health()}} end)
       |> attach_hook(:review_count_params, :handle_params, fn _params, _uri, socket ->
         {:cont, refresh_count(socket)}
@@ -31,8 +32,4 @@ defmodule DevsnorteAdminBotWeb.Chrome do
   end
 
   defp refresh_count(socket), do: assign(socket, review_count: Moderation.review_count())
-
-  defp enforcement? do
-    Application.fetch_env!(:devsnorte_admin_bot, :moderation)[:enforcement] == true
-  end
 end

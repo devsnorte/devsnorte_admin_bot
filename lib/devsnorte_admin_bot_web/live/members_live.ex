@@ -17,7 +17,7 @@ defmodule DevsnorteAdminBotWeb.MembersLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <.app
+    <Layouts.app
       flash={@flash}
       admin_email={@admin_email}
       review_count={@review_count}
@@ -46,7 +46,7 @@ defmodule DevsnorteAdminBotWeb.MembersLive do
           </tr>
         </tbody>
       </table>
-    </.app>
+    </Layouts.app>
     """
   end
 end

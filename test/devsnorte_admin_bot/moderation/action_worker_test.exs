@@ -89,6 +89,62 @@ defmodule DevsnorteAdminBot.Moderation.ActionWorkerTest do
     assert_receive {:moderation, :changed}
   end
 
+  test "sound-sticker enforcement sends only the sticker deletion", %{member: member} do
+    enforcement(:sound_stickers)
+    stub_bridge_flunk()
+    other = action(member, :delete_message)
+    assert :ok = run(other)
+    assert Repo.reload!(other).status == :skipped
+
+    Repo.get!(Message, "MSG1") |> Ecto.Changeset.change(kind: :sound_sticker) |> Repo.update!()
+    removal = action(member, :remove_member)
+    assert :ok = run(removal)
+    assert Repo.reload!(removal).status == :skipped
+
+    other_group = "observation@g.us"
+
+    Repo.insert!(%Message{
+      id: "OBS",
+      group_jid: other_group,
+      kind: :sound_sticker,
+      member_id: member.id,
+      sent_at: DateTime.utc_now(:second)
+    })
+
+    observed = action(member, :delete_message, group_jid: other_group, message_id: "OBS")
+    assert :ok = run(observed)
+    assert Repo.reload!(observed).status == :skipped
+
+    stub_bridge_ok()
+    sticker = action(member, :delete_message)
+    assert :ok = run(sticker)
+    assert Repo.reload!(sticker).status == :done
+    assert_receive {:bridge, "POST", "/actions/delete", %{"message_id" => "MSG1"}}
+  end
+
+  test "group_media sends a voice-note deletion only for the configured group", %{member: member} do
+    Repo.get!(Message, "MSG1") |> Ecto.Changeset.change(kind: :voice_note) |> Repo.update!()
+    stub_bridge_flunk()
+    enforcement(:sound_stickers)
+    disabled = action(member, :delete_message)
+    assert :ok = run(disabled)
+    assert Repo.reload!(disabled).status == :skipped
+
+    enforcement(:group_media)
+    outside = action(member, :delete_message, group_jid: "other@g.us")
+    assert :ok = run(outside)
+    assert Repo.reload!(outside).status == :skipped
+
+    stub_bridge_ok()
+    live = action(member, :delete_message)
+    assert :ok = run(live)
+
+    assert_receive {:bridge, "POST", "/actions/delete",
+                    %{"message_id" => "MSG1", "group_jid" => "120363@g.us"}}
+
+    assert Repo.reload!(live).status == :done
+  end
+
   test "an action that is not pending is left alone", %{member: member} do
     enforcement(true)
     stub_bridge_flunk()

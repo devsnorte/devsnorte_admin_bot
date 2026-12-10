@@ -1,3 +1,25 @@
+# Deploy on Oak
+
+The Oak deployment runs Phoenix (`devsnorte-admin-bot`) and the WhatsApp bridge (`devsnorte-wa`) on the private Oak network. The `data` and `session` volumes hold the moderation history and the linked device. Open the [activity panel](https://moderacao.example.com/activity) through Cloudflare Access to follow deletions. The app uses `ENFORCEMENT=group_media` to delete each member voice note or sound sticker in Devs Norte immediately and record one infraction per message. Other actions stay in dry run. Known admins are exempt and unknown admin status goes to review.
+
+Run the following from the project directory on the Oak host. For a new installation, create the two volumes once and store the secrets in Oak first. Protect the dashboard hostname with a Cloudflare Access self-hosted application and an email allow policy before routing DNS to Oak. Set `CF_ACCESS_AUD` to that application's audience tag. The app also needs `SECRET_KEY_BASE`, `BRIDGE_SECRET`, `TYPESAFE_API_KEY` and `OPENAI_API_KEY`. Set the app’s `LIVE_GROUP_JID` to the exact Devs Norte JID before rollout. An unset value disables both Devs Norte media rules. The bridge needs the same `BRIDGE_SECRET` and the comma-separated `WATCH_GROUPS`.
+
+```sh
+export OAK_API=http://127.0.0.1:7000
+# First installation only
+oak volumes create devsnorte-admin-bot data 3
+oak volumes create devsnorte-wa session 1
+
+# First installation
+oak deploy --remote
+(cd bridge && oak deploy --remote)
+curl -fsS "http://$(oak status devsnorte-admin-bot | awk '$2 == "running" {print $3; exit}'):4000/healthz"
+```
+
+For first-time pairing, run `python3 deploy/link-oak.py` in an interactive terminal on the host. Scan the QR from **WhatsApp → Linked devices → Link a device** on the dedicated bot phone. The script restarts the bridge after pairing succeeds. Find its IP with `oak status devsnorte-wa`, then check `http://<bridge-ip>:8090/health` from the host. Both `connected` and `logged_in` should be true. The bot account needs admin rights in each watched group to delete messages.
+
+For updates, shut down the guest being replaced and confirm its machine has stopped before redeploying it with its existing volume. Oak can otherwise start two guests on the same SQLite volume during cutover. After a bridge rollout, `oak logs devsnorte-wa` reports the watched group name and `bot_admin` when WhatsApp connects.
+
 # Deploy runbook (deployment-host)
 
 Two containers: `app` (Phoenix + SQLite + Oban) and `bridge` (Go, whatsmeow). Only `app` is published, on `127.0.0.1:8097`, and reached through the Cloudflare tunnel behind Cloudflare Access.

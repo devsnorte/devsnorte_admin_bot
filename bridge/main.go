@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -203,14 +204,22 @@ func runGroups(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	own := map[string]bool{client.Store.ID.User: true}
-	if lid := client.Store.GetLID(); !lid.IsEmpty() {
-		own[lid.User] = true
-	}
+	own := botIDs(client)
 	for _, g := range groups {
 		fmt.Printf("%s\t%s\t%d\t%t\n", g.JID, g.Name, len(g.Participants), botIsAdmin(g, own))
 	}
 	return nil
+}
+
+func botIDs(client *whatsmeow.Client) map[string]bool {
+	own := make(map[string]bool)
+	if jid := client.Store.GetJID(); !jid.IsEmpty() {
+		own[jid.User] = true
+	}
+	if lid := client.Store.GetLID(); !lid.IsEmpty() {
+		own[lid.User] = true
+	}
+	return own
 }
 
 func botIsAdmin(g *types.GroupInfo, own map[string]bool) bool {
@@ -244,9 +253,15 @@ func runServe(ctx context.Context) error {
 		return err
 	}
 	if err := requireLinked(client); err != nil {
+		if os.Getenv("WAIT_FOR_LINK") == "true" {
+			log.Print("waiting for pairing: run wa-bridge link on this volume, then restart the bridge")
+			<-ctx.Done()
+			return nil
+		}
 		return err
 	}
 
+	workerCtx, cancelWorkers := context.WithCancel(ctx)
 	b := &bridge{
 		watch:  watch,
 		fwd:    newForwarder(phoenixURL, secret),
@@ -254,11 +269,25 @@ func runServe(ctx context.Context) error {
 		pnForLID: func(ctx context.Context, lid types.JID) (types.JID, error) {
 			return client.Store.LIDs.GetPNForLID(ctx, lid)
 		},
-		download: client.Download,
-		slice:    animatedSlicer(),
-		ctx:      ctx,
+		download:      client.Download,
+		slice:         animatedSlicer(),
+		ctx:           workerCtx,
+		messages:      make(chan *events.Message, 32),
+		mediaMessages: make(chan *events.Message, 16),
 	}
-	client.AddEventHandler(b.handleEvent)
+	var workers sync.WaitGroup
+	workers.Go(func() { b.forwardMessages(b.messages) })
+	workers.Go(func() { b.forwardMessages(b.mediaMessages) })
+	defer func() {
+		cancelWorkers()
+		workers.Wait()
+	}()
+	client.AddEventHandler(func(event any) {
+		b.handleEvent(event)
+		if _, connected := event.(*events.Connected); connected {
+			go reportWatchedGroups(ctx, client, watch)
+		}
+	})
 	if err := client.Connect(); err != nil {
 		return err
 	}
@@ -289,6 +318,7 @@ func runServe(ctx context.Context) error {
 		defer cancel()
 		err = srv.Shutdown(shutCtx)
 	}
+	cancelWorkers()
 	client.Disconnect()
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
@@ -296,10 +326,25 @@ func runServe(ctx context.Context) error {
 	return err
 }
 
+func reportWatchedGroups(ctx context.Context, client *whatsmeow.Client, watch map[types.JID]bool) {
+	own := botIDs(client)
+	for group := range watch {
+		checkCtx, cancel := context.WithTimeout(ctx, adminFetchTimeout)
+		info, err := client.GetGroupInfo(checkCtx, group)
+		cancel()
+		if err != nil {
+			log.Printf("cannot verify watched group %s: %v", group, err)
+			continue
+		}
+		log.Printf("watched group %q: bot_admin=%t", info.Name, botIsAdmin(info, own))
+	}
+}
+
 type bridge struct {
-	watch  map[types.JID]bool
-	fwd    *forwarder
-	admins *adminCache
+	messages, mediaMessages chan *events.Message
+	watch                   map[types.JID]bool
+	fwd                     *forwarder
+	admins                  *adminCache
 	// pnForLID resolves a LID to a phone-number JID from the local store.
 	pnForLID func(context.Context, types.JID) (types.JID, error)
 	download downloader      // nil disables media forwarding
@@ -312,10 +357,16 @@ func (b *bridge) handleEvent(evt any) {
 	case *events.Message:
 		b.handleMessage(e)
 	case *events.GroupInfo:
-		b.admins.invalidate(e.JID)
+		if b.watch[e.JID] {
+			b.admins.invalidate(e.JID)
+		}
 	case *events.LoggedOut:
 		log.Printf("LOGGED OUT of WhatsApp (on_connect=%t reason=%v): re-run `wa-bridge link`", e.OnConnect, e.Reason)
 	case *events.Connected:
+		// Group role changes may have been missed while disconnected.
+		for group := range b.watch {
+			b.admins.invalidate(group)
+		}
 		log.Print("connected to WhatsApp")
 	case *events.Disconnected:
 		log.Print("disconnected from WhatsApp (auto-reconnect)")
@@ -326,20 +377,41 @@ func (b *bridge) handleMessage(e *events.Message) {
 	if !e.Info.IsGroup || !b.watch[e.Info.Chat] || e.Info.IsFromMe {
 		return
 	}
-	// Never block the whatsmeow event loop.
-	// ponytail: one goroutine per message, unbounded; add a worker pool if volume demands.
-	go func() {
-		msg, ok := b.build(b.ctx, e)
+	queue := b.messages
+	if !e.IsEdit {
+		kind, _, ok := extract(e.Message)
 		if !ok {
 			return
 		}
-		body, err := json.Marshal(msg)
-		if err != nil {
-			log.Printf("marshal %s: %v", msg.ID, err)
-			return
+		if kind == "image" || kind == "sticker" || e.Message.GetVideoMessage().GetGifPlayback() {
+			queue = b.mediaMessages
 		}
-		b.fwd.send(b.ctx, msg.ID, body)
-	}()
+	}
+	// Backpressure at capacity. Only the media worker downloads and decodes images.
+	select {
+	case queue <- e:
+	case <-b.ctx.Done():
+	}
+}
+
+func (b *bridge) forwardMessages(queue <-chan *events.Message) {
+	for b.ctx.Err() == nil {
+		select {
+		case <-b.ctx.Done():
+			return
+		case event := <-queue:
+			msg, ok := b.build(b.ctx, event)
+			if !ok {
+				continue
+			}
+			body, err := json.Marshal(msg)
+			if err != nil {
+				log.Printf("marshal %s: %v", msg.ID, err)
+				continue
+			}
+			b.fwd.send(b.ctx, msg.ID, body)
+		}
+	}
 }
 
 // build turns a whatsmeow message event into the Phoenix payload. ok is false
@@ -348,8 +420,14 @@ func (b *bridge) handleMessage(e *events.Message) {
 // message key), with Edited set.
 func (b *bridge) build(ctx context.Context, e *events.Message) (msg inboundMessage, ok bool) {
 	id, content := e.Info.ID, e.Message
+	var editedAt string
 	if e.IsEdit {
 		pm := e.Message.GetProtocolMessage()
+		editTime := e.Info.Timestamp
+		if ms := pm.GetTimestampMS(); ms > 0 {
+			editTime = time.UnixMilli(ms)
+		}
+		editedAt = editTime.UTC().Format(time.RFC3339Nano)
 		id, content = pm.GetKey().GetID(), pm.GetEditedMessage()
 		if id == "" || content == nil {
 			log.Printf("edit %s: original id or edited content missing, not forwarded", e.Info.ID)
@@ -361,7 +439,7 @@ func (b *bridge) build(ctx context.Context, e *events.Message) (msg inboundMessa
 		return msg, false
 	}
 	var media []inboundMedia
-	if !e.IsEdit {
+	if !e.IsEdit && kind != "sound_sticker" {
 		media = fetchMedia(ctx, id, content, b.download, b.slice)
 	}
 	return inboundMessage{
@@ -375,6 +453,7 @@ func (b *bridge) build(ctx context.Context, e *events.Message) (msg inboundMessa
 		Text:          text,
 		SentAt:        e.Info.Timestamp.UTC().Format(time.RFC3339),
 		Edited:        e.IsEdit,
+		EditedAt:      editedAt,
 		Media:         media,
 	}, true
 }

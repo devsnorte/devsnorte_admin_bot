@@ -56,8 +56,15 @@ defmodule DevsnorteAdminBotWeb.AccessAuth do
   """
   def on_mount(:admin, _params, %{"admin_email" => email} = session, socket)
       when is_binary(email) do
-    if session_fresh?(session) do
-      {:cont, Phoenix.Component.assign(socket, :admin_email, email)}
+    expiry = session["admin_exp"]
+
+    if session_fresh?(expiry) do
+      socket =
+        socket
+        |> Phoenix.Component.assign(admin_email: email, admin_exp: expiry)
+        |> Phoenix.LiveView.attach_hook(:admin_expiry, :handle_event, &authorize_event/3)
+
+      {:cont, socket}
     else
       {:halt, Phoenix.LiveView.redirect(socket, to: "/")}
     end
@@ -67,16 +74,17 @@ defmodule DevsnorteAdminBotWeb.AccessAuth do
     {:halt, Phoenix.LiveView.redirect(socket, to: "/")}
   end
 
-  # In :cloudflare mode the session only lives as long as the Access token it came from, so a
-  # long-lived websocket cannot outlast a revoked or expired Access session by a cookie's age.
-  # A missing exp (cookie from before this check) also redirects, which re-verifies the JWT.
-  defp session_fresh?(session) do
-    case Application.get_env(:devsnorte_admin_bot, :access, [])[:mode] do
-      :cloudflare ->
-        is_number(session["admin_exp"]) and session["admin_exp"] > System.system_time(:second)
+  defp authorize_event(_event, _params, socket) do
+    if session_fresh?(socket.assigns.admin_exp),
+      do: {:cont, socket},
+      else: {:halt, Phoenix.LiveView.redirect(socket, to: "/")}
+  end
 
-      _ ->
-        true
+  defp session_fresh?(expiry) do
+    case Application.fetch_env!(:devsnorte_admin_bot, :access)[:mode] do
+      :disabled -> true
+      :cloudflare -> is_integer(expiry) and expiry > System.system_time(:second)
+      _ -> false
     end
   end
 

@@ -8,9 +8,12 @@ defmodule DevsnorteAdminBot.Moderation.Message do
   schema "messages" do
     field :group_jid, :string
     field :sender_is_admin, :boolean
-    field :kind, Ecto.Enum, values: [:text, :image, :sticker, :other]
+    field :kind, Ecto.Enum, values: [:text, :image, :sticker, :sound_sticker, :voice_note, :other]
     field :text, :string
     field :sent_at, :utc_datetime
+    field :edited_at, :utc_datetime_usec
+    field :awaiting_original, :boolean, default: false
+    field :revision, :integer, default: 0
 
     field :status, Ecto.Enum,
       values: [:pending, :ok, :skipped, :flagged, :review, :violation, :error],
@@ -38,7 +41,7 @@ defmodule DevsnorteAdminBot.Moderation.Message do
     {media, attrs} = Map.pop(attrs, "media")
 
     message
-    |> cast(attrs, [:id, :group_jid, :member_id, :sender_is_admin, :kind, :text, :sent_at])
+    |> cast(attrs, [:id, :group_jid, :sender_is_admin, :kind, :text, :sent_at, :edited_at])
     |> validate_required([:id, :group_jid, :member_id, :kind, :sent_at])
     |> put_media(media)
   end

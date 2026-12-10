@@ -194,6 +194,78 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
     end
   end
 
+  describe "Devs Norte media rules" do
+    setup do
+      stub_jev_flunk()
+      stub_claude_flunk()
+      :ok
+    end
+
+    for kind <- [:voice_note, :sound_sticker] do
+      @kind kind
+      test "#{kind} queues one deletion and one infraction across redelivery and retries" do
+        attrs = %{"kind" => Atom.to_string(@kind), "text" => nil}
+        id = ingest(attrs)
+        assert_enqueued(worker: ModerateWorker, queue: :media_rules, args: %{message_id: id})
+        assert :ok = run(id)
+
+        assert {:ok, :duplicate} =
+                 Moderation.ingest(
+                   Map.merge(attrs, %{
+                     "id" => id,
+                     "group_jid" => "120363@g.us",
+                     "sender_jid" => "123456@lid",
+                     "sender_is_admin" => false,
+                     "sent_at" => "2026-11-03T12:00:00Z"
+                   })
+                 )
+
+        assert :ok = run(id)
+        assert message(id).status == :violation
+        member_id = member_for(id).id
+
+        assert [%Infringement{category: @kind, message_id: ^id, member_id: ^member_id}] =
+                 Repo.all(Infringement)
+
+        assert [%Action{id: action_id, kind: :delete_message, message_id: ^id}] = Repo.all(Action)
+        assert_enqueued(worker: ActionWorker, args: %{action_id: action_id})
+      end
+    end
+
+    test "other watched groups get no automatic media infraction" do
+      for kind <- ["voice_note", "sound_sticker"] do
+        id = ingest(%{"group_jid" => "observe@g.us", "kind" => kind, "text" => nil})
+        assert :ok = run(id)
+        assert message(id).status == :skipped
+      end
+
+      assert Repo.all(Infringement) == []
+      assert Repo.all(Action) == []
+    end
+
+    test "even at the strike threshold the sticker only queues deletion" do
+      id = ingest(%{"kind" => "sound_sticker", "text" => nil})
+      member = member_for(id)
+      add_strike(member)
+      add_strike(member)
+      assert :ok = run(id)
+      assert Repo.aggregate(Infringement, :count) == 3
+      assert [%Action{kind: :delete_message}] = Repo.all(Action)
+    end
+
+    test "preserves admin exemption and sends unknown admin status to review" do
+      for kind <- ["sound_sticker", "voice_note"],
+          {admin, expected} <- [{true, :skipped}, {nil, :review}] do
+        id = ingest(%{"kind" => kind, "text" => nil, "sender_is_admin" => admin})
+        assert :ok = run(id)
+        assert message(id).status == expected
+      end
+
+      assert Repo.all(Infringement) == []
+      assert Repo.all(Action) == []
+    end
+  end
+
   describe "captions" do
     test "an image with a bet caption is classified and punished like text" do
       id = ingest(%{"kind" => "image", "text" => "aposte no tigrinho"})
@@ -367,6 +439,20 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
 
       assert {:ok, :stale} = Moderation.apply_verdict(stale, %{}, verdict(), "bot")
       assert message(id).status == :pending
+      assert Repo.all(Infringement) == []
+      assert Repo.all(Action) == []
+    end
+
+    test "a role change invalidates a verdict even when the content is identical" do
+      id = ingest()
+      old = message(id)
+
+      assert {:ok, :edited} =
+               Moderation.ingest(Map.put(edit_attrs(id, old.text), "sender_is_admin", true))
+
+      assert {:ok, :stale} = Moderation.apply_verdict(old, %{}, verdict(), "bot")
+      assert :ok = run(id)
+      assert message(id).status == :skipped
       assert Repo.all(Infringement) == []
       assert Repo.all(Action) == []
     end

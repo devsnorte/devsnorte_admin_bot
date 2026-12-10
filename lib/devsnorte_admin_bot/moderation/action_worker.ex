@@ -6,7 +6,7 @@ defmodule DevsnorteAdminBot.Moderation.ActionWorker do
   use Oban.Worker, queue: :actions, max_attempts: 5
 
   alias DevsnorteAdminBot.Bridge
-  alias DevsnorteAdminBot.Moderation.{Action, Member}
+  alias DevsnorteAdminBot.Moderation.{Action, Member, Policy}
   alias DevsnorteAdminBot.Repo
   alias Ecto.Multi
 
@@ -16,7 +16,7 @@ defmodule DevsnorteAdminBot.Moderation.ActionWorker do
 
     cond do
       action.status != :pending -> :ok
-      not enforcement?() -> set_status(action, :skipped)
+      not enforce?(Policy.enforcement(), action) -> set_status(action, :skipped)
       true -> enforce(action, job)
     end
   end
@@ -67,7 +67,21 @@ defmodule DevsnorteAdminBot.Moderation.ActionWorker do
     Phoenix.PubSub.broadcast(DevsnorteAdminBot.PubSub, "moderation", {:moderation, :changed})
   end
 
-  defp enforcement? do
-    Application.fetch_env!(:devsnorte_admin_bot, :moderation)[:enforcement] == true
+  defp enforce?(false, _action), do: false
+
+  defp enforce?(mode, %Action{kind: :delete_message, group_jid: group} = action) do
+    case Repo.preload(action, :message).message do
+      %{kind: kind, group_jid: ^group} when kind in [:sound_sticker, :voice_note] ->
+        Policy.live_group?(group) and
+          (mode in [true, :group_media] or (mode == :sound_stickers and kind == :sound_sticker))
+
+      %{group_jid: ^group} ->
+        mode == true
+
+      _ ->
+        false
+    end
   end
+
+  defp enforce?(mode, _action), do: mode == true
 end
