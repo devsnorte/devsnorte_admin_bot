@@ -24,6 +24,7 @@ type actions interface {
 	Delete(ctx context.Context, group, sender types.JID, id string) error
 	Remove(ctx context.Context, group, jid types.JID) error
 	Warn(ctx context.Context, group, recipient types.JID, sourceID, text string) error
+	PostRanking(ctx context.Context, group types.JID, day, text string) error
 }
 
 type waActions struct{ c *whatsmeow.Client }
@@ -89,6 +90,7 @@ func (s *apiServer) routes() http.Handler {
 	mux.HandleFunc("/actions/delete", s.handleDelete)
 	mux.HandleFunc("/actions/remove", s.handleRemove)
 	mux.HandleFunc("/actions/warn", s.handleWarn)
+	mux.HandleFunc("/actions/ranking", s.handleRanking)
 	return mux
 }
 

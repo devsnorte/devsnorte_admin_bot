@@ -245,6 +245,9 @@ func TestReplayCache(t *testing.T) {
 
 type fakeActs struct {
 	deletes, removes, warnings int
+	rankings                   int
+	rankingGroup               types.JID
+	rankingDay, rankingText    string
 	warned                     types.JID
 	warningErr                 error
 	removed, sender            types.JID
