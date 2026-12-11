@@ -17,7 +17,8 @@ defmodule DevsnorteAdminBot.Moderation do
     Message,
     MessageMedia,
     ModerateWorker,
-    Policy
+    Policy,
+    StrikeWarnings
   }
 
   alias DevsnorteAdminBot.Repo
@@ -240,6 +241,9 @@ defmodule DevsnorteAdminBot.Moderation do
     end)
     |> Multi.run(:actions, fn _repo, %{decision: {outcome, _verdict}} ->
       insert_actions(outcome, message, actor)
+    end)
+    |> Multi.run(:strike_warning, fn _repo, %{decision: {outcome, _verdict}} ->
+      StrikeWarnings.after_verdict(outcome, message, actor)
     end)
   end
 

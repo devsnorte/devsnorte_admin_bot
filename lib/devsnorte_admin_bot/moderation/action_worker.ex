@@ -6,7 +6,7 @@ defmodule DevsnorteAdminBot.Moderation.ActionWorker do
   use Oban.Worker, queue: :actions, max_attempts: 5
 
   alias DevsnorteAdminBot.Bridge
-  alias DevsnorteAdminBot.Moderation.{Action, Member, Policy}
+  alias DevsnorteAdminBot.Moderation.{Action, Member, Policy, StrikeWarnings}
   alias DevsnorteAdminBot.Repo
   alias Ecto.Multi
 
@@ -25,13 +25,23 @@ defmodule DevsnorteAdminBot.Moderation.ActionWorker do
     member = Repo.get!(Member, action.member_id)
 
     case call_bridge(action, member) do
-      :ok -> complete(action, member)
-      {:error, reason} -> fail(action, job, reason)
+      :ok ->
+        complete(action, member)
+
+      {:error, {:http, 409, %{"error" => "ineligible_recipient"}}}
+      when action.kind == :warn_member ->
+        set_status(action, :skipped)
+
+      {:error, reason} ->
+        fail(action, job, reason)
     end
   end
 
   defp call_bridge(%Action{kind: :delete_message} = action, member),
     do: Bridge.delete_message(action.group_jid, member.jid, action.message_id)
+
+  defp call_bridge(%Action{kind: :warn_member} = action, member),
+    do: Bridge.warn_member(action.group_jid, member.jid, action.message_id, StrikeWarnings.text())
 
   defp call_bridge(%Action{kind: :remove_member} = action, member),
     do: Bridge.remove_member(action.group_jid, member.jid)
@@ -68,6 +78,9 @@ defmodule DevsnorteAdminBot.Moderation.ActionWorker do
   end
 
   defp enforce?(false, _action), do: false
+
+  defp enforce?(_mode, %Action{kind: :warn_member} = action),
+    do: StrikeWarnings.eligible?(action.group_jid, action.member_id, action.message_id)
 
   defp enforce?(mode, %Action{kind: :delete_message, group_jid: group} = action) do
     case Repo.preload(action, :message).message do

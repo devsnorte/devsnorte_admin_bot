@@ -18,6 +18,10 @@ defmodule DevsnorteAdminBot.Bridge do
   def remove_member(group_jid, jid),
     do: post("/actions/remove", %{group_jid: group_jid, jid: jid})
 
+  def warn_member(group_jid, jid, message_id, text) do
+    post("/actions/warn", %{group_jid: group_jid, jid: jid, message_id: message_id, text: text})
+  end
+
   def health do
     # A health probe must fail fast: no retries, short timeout, so the dashboard
     # banner shows immediately when the bridge is down.

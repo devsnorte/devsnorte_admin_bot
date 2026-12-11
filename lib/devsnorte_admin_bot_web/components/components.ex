@@ -140,6 +140,7 @@ defmodule DevsnorteAdminBotWeb.Components do
   defp status_label(:error), do: "erro"
 
   def kind_label(:delete_message), do: "apagar mensagem"
+  def kind_label(:warn_member), do: "aviso privado de infrações"
   def kind_label(:remove_member), do: "remover membro"
 
   def category_label(nil), do: "Sem categoria"

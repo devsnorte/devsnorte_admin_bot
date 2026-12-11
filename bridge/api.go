@@ -23,6 +23,7 @@ const (
 type actions interface {
 	Delete(ctx context.Context, group, sender types.JID, id string) error
 	Remove(ctx context.Context, group, jid types.JID) error
+	Warn(ctx context.Context, group, recipient types.JID, sourceID, text string) error
 }
 
 type waActions struct{ c *whatsmeow.Client }
@@ -87,6 +88,7 @@ func (s *apiServer) routes() http.Handler {
 	mux.HandleFunc("/health", s.handleHealth)
 	mux.HandleFunc("/actions/delete", s.handleDelete)
 	mux.HandleFunc("/actions/remove", s.handleRemove)
+	mux.HandleFunc("/actions/warn", s.handleWarn)
 	return mux
 }
 
@@ -185,6 +187,10 @@ func (s *apiServer) run(w http.ResponseWriter, r *http.Request, fn func(context.
 	ctx, cancel := context.WithTimeout(r.Context(), actionTimeout)
 	defer cancel()
 	if err := fn(ctx); err != nil {
+		if errors.Is(err, errWarningRecipient) {
+			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error()})
+			return
+		}
 		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}

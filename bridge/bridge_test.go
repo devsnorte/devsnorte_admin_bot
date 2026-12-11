@@ -244,8 +244,10 @@ func TestReplayCache(t *testing.T) {
 }
 
 type fakeActs struct {
-	deletes, removes int
-	removed, sender  types.JID
+	deletes, removes, warnings int
+	warned                     types.JID
+	warningErr                 error
+	removed, sender            types.JID
 }
 
 func (f *fakeActs) Delete(_ context.Context, _, sender types.JID, _ string) error {
@@ -257,6 +259,12 @@ func (f *fakeActs) Remove(_ context.Context, _, jid types.JID) error {
 	f.removes++
 	f.removed = jid
 	return errors.New("wa failed")
+}
+
+func (f *fakeActs) Warn(_ context.Context, _, jid types.JID, _, _ string) error {
+	f.warnings++
+	f.warned = jid
+	return f.warningErr
 }
 
 func newAPI(f *fakeActs) *apiServer {

@@ -27,8 +27,10 @@ defmodule DevsnorteAdminBot.Moderation.Policy do
 
   def strike_limit, do: config(:strike_limit)
 
+  def live_group_jid, do: config(:live_group_jid)
+
   def live_group?(group),
-    do: is_binary(group) and group != "" and group == config(:live_group_jid)
+    do: is_binary(group) and group != "" and group == live_group_jid()
 
   def enforcement, do: config(:enforcement)
   def strike_window_days, do: config(:strike_window_days)
