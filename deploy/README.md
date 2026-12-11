@@ -4,6 +4,8 @@ The Oak deployment runs Phoenix (`devsnorte-admin-bot`) and the WhatsApp bridge 
 
 The [weekly leaderboard](https://moderacao.example.com/ranking) is available to signed-in admins. It ranks up to ten participants per group by eligible messages, one point each with no daily cap. The week begins on Monday at midnight in Belém. Scores use the stored message history and reflect moderation decisions and edits.
 
+At 08:00 Belém time the bot posts yesterday’s five highest-scoring speakers in Devs Norte. Quiet days produce no post. A shorter list is sent when fewer than five people scored. After a morning outage, the scheduler checks every five minutes until noon. Each group and posting date has one saved announcement and one WhatsApp message ID for retries.
+
 Run the following from the project directory on the Oak host. For a new installation, create the two volumes once and store the secrets in Oak first. Protect the dashboard hostname with a Cloudflare Access self-hosted application and an email allow policy before routing DNS to Oak. Set `CF_ACCESS_AUD` to that application's audience tag. The app also needs `SECRET_KEY_BASE`, `BRIDGE_SECRET`, `TYPESAFE_API_KEY` and `OPENAI_API_KEY`. Set the app’s `LIVE_GROUP_JID` to the exact Devs Norte JID before rollout. An unset value disables both Devs Norte media rules. The bridge needs the same `BRIDGE_SECRET` and the comma-separated `WATCH_GROUPS`.
 
 ```sh

@@ -22,6 +22,10 @@ defmodule DevsnorteAdminBot.Bridge do
     post("/actions/warn", %{group_jid: group_jid, jid: jid, message_id: message_id, text: text})
   end
 
+  def post_ranking(group_jid, date, text) do
+    post("/actions/ranking", %{group_jid: group_jid, date: Date.to_iso8601(date), text: text})
+  end
+
   def health do
     # A health probe must fail fast: no retries, short timeout, so the dashboard
     # banner shows immediately when the bridge is down.

@@ -28,7 +28,7 @@ defmodule DevsnorteAdminBotWeb.RankingLive do
 
   defp schedule_rollover do
     now = DateTime.utc_now()
-    next = now |> Rankings.week_start() |> Date.add(7) |> Rankings.week_boundary()
+    next = now |> Rankings.week_start() |> Date.add(7) |> Rankings.day_start()
     Process.send_after(self(), :new_week, DateTime.diff(next, now, :millisecond) + 1)
   end
 

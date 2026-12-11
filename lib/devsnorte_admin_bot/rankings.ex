@@ -1,5 +1,5 @@
 defmodule DevsnorteAdminBot.Rankings do
-  @moduledoc "Weekly participation scores computed from each group's moderated message history."
+  @moduledoc "Participation scores computed from each group's moderated message history."
   import Ecto.Query
 
   alias DevsnorteAdminBot.Moderation.{Member, Message, Policy}
@@ -14,19 +14,23 @@ defmodule DevsnorteAdminBot.Rankings do
     [Policy.live_group_jid() | observed] |> Enum.reject(&(&1 in [nil, ""])) |> Enum.uniq()
   end
 
-  def week_start(now) do
-    now
-    |> DateTime.add(@utc_offset_hours, :hour)
-    |> DateTime.to_date()
-    |> Date.beginning_of_week()
-  end
+  def local_date(now), do: now |> DateTime.add(@utc_offset_hours, :hour) |> DateTime.to_date()
+  def week_start(now), do: now |> local_date() |> Date.beginning_of_week()
 
-  def week_boundary(date),
+  def day_start(date),
     do: date |> DateTime.new!(~T[00:00:00]) |> DateTime.add(-@utc_offset_hours, :hour)
 
   def top(group, now \\ DateTime.utc_now(:second)) when is_binary(group) do
-    start = week_boundary(week_start(now))
+    scored(group, day_start(week_start(now)), now, 10)
+  end
 
+  def yesterday_top_five(group, posting_date) do
+    start = day_start(Date.add(posting_date, -1))
+    finish = DateTime.add(day_start(posting_date), -1, :second)
+    scored(group, start, finish, 5)
+  end
+
+  defp scored(group, start, now, limit) do
     Repo.all(
       from m in Message,
         join: member in Member,
@@ -38,7 +42,7 @@ defmodule DevsnorteAdminBot.Rankings do
           m.kind != :text or fragment("trim(coalesce(?, ''), char(9,10,13,32)) != ''", m.text),
         group_by: [member.id, member.name],
         order_by: [desc: count(), asc: member.id],
-        limit: 10,
+        limit: ^limit,
         select: %{
           place: over(rank(), order_by: [desc: count()]),
           member_id: member.id,
