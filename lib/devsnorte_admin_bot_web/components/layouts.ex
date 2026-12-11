@@ -6,7 +6,7 @@ defmodule DevsnorteAdminBotWeb.Layouts do
 
   import DevsnorteAdminBotWeb.Components, only: [icon: 1]
 
-  attr :section, :atom, required: true, values: [:members, :review, :activity]
+  attr :section, :atom, required: true, values: [:members, :review, :activity, :ranking]
   attr :flash, :map, required: true
   attr :admin_email, :string, required: true
   attr :review_count, :integer, required: true
@@ -33,6 +33,9 @@ defmodule DevsnorteAdminBotWeb.Layouts do
           </.link>
           <.link navigate={~p"/activity"} aria-current={if @section == :activity, do: "page"}>
             <.icon name="activity" /> Atividade
+          </.link>
+          <.link navigate={~p"/ranking"} aria-current={if @section == :ranking, do: "page"}>
+            <.icon name="ranking" /> Ranking
           </.link>
         </nav>
         <details class="account">

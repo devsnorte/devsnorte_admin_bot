@@ -8,6 +8,7 @@ defmodule DevsnorteAdminBotWeb.Components do
     "review" =>
       "M9 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3 M9 3h6v4H9z M8 14l3 3 5-6",
     "activity" => "M2 12h5l3-8 4 16 3-8h5",
+    "ranking" => "M3 20h18 M4 20V10h5v10 M9 20V4h6v16 M15 20v-7h5v7",
     "search" => "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6",
     "next" => "m9 5 7 7-7 7",
     "back" => "m11 5-7 7 7 7 M4 12h16",

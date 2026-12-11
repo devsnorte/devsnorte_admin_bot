@@ -31,6 +31,7 @@ defmodule DevsnorteAdminBotWeb.Router do
       live "/members/:id", MemberLive
       live "/review", ReviewLive
       live "/activity", ActivityLive
+      live "/ranking", RankingLive
     end
   end
 
