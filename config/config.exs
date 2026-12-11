@@ -37,7 +37,7 @@ config :devsnorte_admin_bot, Oban,
   notifier: Oban.Notifiers.PG,
   repo: DevsnorteAdminBot.Repo,
   # Deterministic media rules can run while a classifier is waiting on its provider.
-  queues: [moderation: 1, media_rules: 1, actions: 1, rankings: 1]
+  queues: [moderation: 1, media_rules: 1, actions: 1, rankings: 1, ranking_topics: 2]
 
 # Belém is UTC−3. Repeat the check during the morning to recover missed starts.
 ranking_hour = 8

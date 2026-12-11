@@ -27,27 +27,47 @@ defmodule DevsnorteAdminBot.Rankings do
   def yesterday_top_five(group, posting_date) do
     start = day_start(Date.add(posting_date, -1))
     finish = DateTime.add(day_start(posting_date), -1, :second)
-    scored(group, start, finish, 5)
+    scored(group, start, finish, 5) |> Enum.filter(&(&1.score > 0))
   end
 
-  defp scored(group, start, now, limit) do
+  def eligible_messages(group) do
+    from m in Message,
+      where: m.group_jid == ^group and not m.awaiting_original,
+      where: m.kind not in [:voice_note, :sound_sticker],
+      where: m.status == :ok or (m.sender_is_admin == true and m.status == :skipped),
+      where: m.kind != :text or fragment("trim(coalesce(?, ''), char(9,10,13,32)) != ''", m.text)
+  end
+
+  defp scored(group, start, finish, limit) do
+    totals =
+      from m in eligible_messages(group),
+        where: m.sent_at >= ^start and m.sent_at <= ^finish,
+        group_by: m.member_id,
+        select: %{
+          member_id: m.member_id,
+          score:
+            type(
+              sum(
+                fragment(
+                  "CASE ? WHEN 'technology' THEN 2 WHEN 'off_topic' THEN -1 ELSE 1 END",
+                  m.ranking_topic
+                )
+              ),
+              :integer
+            )
+        }
+
     Repo.all(
-      from m in Message,
+      from t in subquery(totals),
         join: member in Member,
-        on: member.id == m.member_id,
-        where: m.group_jid == ^group and m.sent_at >= ^start and m.sent_at <= ^now,
-        where: not m.awaiting_original and m.kind not in [:voice_note, :sound_sticker],
-        where: m.status == :ok or (m.sender_is_admin == true and m.status == :skipped),
-        where:
-          m.kind != :text or fragment("trim(coalesce(?, ''), char(9,10,13,32)) != ''", m.text),
-        group_by: [member.id, member.name],
-        order_by: [desc: count(), asc: member.id],
+        on: member.id == t.member_id,
+        order_by: [desc: t.score, asc: member.id],
         limit: ^limit,
         select: %{
-          place: over(rank(), order_by: [desc: count()]),
+          place: over(rank(), order_by: [desc: t.score]),
           member_id: member.id,
           name: member.name,
-          score: count()
+          score: t.score
         }
     )
   end

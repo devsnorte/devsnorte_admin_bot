@@ -19,6 +19,9 @@ defmodule DevsnorteAdminBot.Moderation.Message do
       values: [:pending, :ok, :skipped, :flagged, :review, :violation, :error],
       default: :pending
 
+    field :ranking_topic, Ecto.Enum,
+      values: [:legacy, :technology, :community, :off_topic, :unclear]
+
     field :screen, :map
     field :verdict, :map
 

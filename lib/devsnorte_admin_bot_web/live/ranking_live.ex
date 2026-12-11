@@ -98,7 +98,7 @@ defmodule DevsnorteAdminBotWeb.RankingLive do
               <bdi class="standings-name">{Rankings.name(row)}</bdi>
               <span class="standings-score">
                 <strong>{row.score}</strong>
-                <span>{if row.score == 1, do: "ponto", else: "pontos"}</span>
+                <span>{if abs(row.score) == 1, do: "ponto", else: "pontos"}</span>
               </span>
             </.link>
           </li>
@@ -106,9 +106,16 @@ defmodule DevsnorteAdminBotWeb.RankingLive do
 
         <details id="ranking-rules" class="ranking-rules">
           <summary>Como os pontos são contados</summary>
+          <p :if={Policy.live_group?(@group)}>
+            No Devs Norte, conversas sobre tecnologia valem 2 pontos. Vagas, encontros e outras
+            mensagens da comunidade valem 1 ponto. Um assunto claramente fora de tecnologia e
+            da comunidade desconta 1 ponto. Respostas curtas usam as últimas seis mensagens
+            dos 15 minutos anteriores. Em caso de dúvida, a mensagem vale 1 ponto.
+          </p>
+          <p :if={!Policy.live_group?(@group)}>Cada mensagem aprovada vale 1 ponto.</p>
           <p>
-            Cada mensagem aprovada vale 1 ponto, sem limite diário. Mensagens de administradores
-            também contam. Mensagens de voz e figurinhas com som ficam fora do ranking.
+            A contagem é semanal, sem limite diário. Mensagens de administradores também contam.
+            Mensagens de voz e figurinhas com som ficam fora do ranking.
             A semana começa na segunda-feira, à meia-noite, no horário de Belém.
           </p>
         </details>

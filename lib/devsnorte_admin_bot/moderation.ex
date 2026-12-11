@@ -21,7 +21,7 @@ defmodule DevsnorteAdminBot.Moderation do
     StrikeWarnings
   }
 
-  alias DevsnorteAdminBot.Repo
+  alias DevsnorteAdminBot.{RankingTopicWorker, Repo}
 
   @pubsub DevsnorteAdminBot.PubSub
   @topic "moderation"
@@ -137,7 +137,10 @@ defmodule DevsnorteAdminBot.Moderation do
       if added > 0 and message.status != :violation do
         reclassify(message, changes)
       else
-        Repo.update!(Ecto.Changeset.change(message, changes))
+        restored =
+          Repo.update!(Ecto.Changeset.change(message, reset_ranking_topic(message, changes)))
+
+        RankingTopicWorker.enqueue(restored)
         {:ok, :edit_ignored}
       end
     else
@@ -149,8 +152,14 @@ defmodule DevsnorteAdminBot.Moderation do
     changes =
       changes ++ [revision: message.revision + 1, status: :pending, screen: nil, verdict: nil]
 
-    message |> Ecto.Changeset.change(changes) |> Repo.update!() |> enqueue(:edited)
+    message
+    |> Ecto.Changeset.change(reset_ranking_topic(message, changes))
+    |> Repo.update!()
+    |> enqueue(:edited)
   end
+
+  defp reset_ranking_topic(%Message{ranking_topic: :legacy}, changes), do: changes
+  defp reset_ranking_topic(_message, changes), do: Keyword.put(changes, :ranking_topic, nil)
 
   # Name follows the latest push name. WhatsApp often addresses senders by LID with no phone
   # alternate, so a null incoming phone must never erase a known one. Status is never touched.
@@ -184,7 +193,9 @@ defmodule DevsnorteAdminBot.Moderation do
   """
   @spec finish(%Message{}, atom(), keyword()) :: {:ok, %Message{} | :stale}
   def finish(%Message{} = message, status, extra \\ []) do
-    case guarded_update(message, [status: status] ++ screen_change(extra[:screen])) do
+    update = fn -> guarded_update(message, [status: status] ++ screen_change(extra[:screen])) end
+
+    case Repo.transact(update, mode: :immediate) do
       {:ok, message} ->
         broadcast_changed()
         {:ok, message}
@@ -202,8 +213,13 @@ defmodule DevsnorteAdminBot.Moderation do
       )
 
     case Repo.update_all(query, set: changes ++ [updated_at: DateTime.utc_now(:second)]) do
-      {1, _} -> {:ok, struct(message, changes)}
-      {0, _} -> {:error, :stale}
+      {1, _} ->
+        updated = struct(message, changes)
+        RankingTopicWorker.enqueue(updated)
+        {:ok, updated}
+
+      {0, _} ->
+        {:error, :stale}
     end
   end
 
@@ -579,13 +595,20 @@ defmodule DevsnorteAdminBot.Moderation do
         query = from(m in Message, where: m.id == ^message.id and m.status == :review)
         changes = [status: :ok, verdict: verdict, updated_at: DateTime.utc_now(:second)]
 
-        case Repo.update_all(query, set: changes) do
-          {1, _} ->
-            broadcast_changed()
-            :ok
+        update = fn ->
+          case Repo.update_all(query, set: changes) do
+            {1, _} ->
+              RankingTopicWorker.enqueue(%{message | status: :ok})
+              {:ok, :dismissed}
 
-          {0, _} ->
-            {:error, :not_in_review}
+            {0, _} ->
+              {:error, :not_in_review}
+          end
+        end
+
+        case Repo.transact(update, mode: :immediate) do
+          {:ok, :dismissed} -> broadcast_changed()
+          {:error, reason} -> {:error, reason}
         end
 
       %Message{} ->
