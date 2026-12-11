@@ -56,9 +56,8 @@ COPY priv priv
 
 COPY lib lib
 
-# No asset pipeline: priv/static ships as-is and the vendor JS is served from
-# the deps' own priv/static, which the release includes.
-RUN mix compile
+# Fingerprint the dashboard assets before the release copies priv/static.
+RUN mix compile && mix phx.digest
 
 # Changes to config/runtime.exs don't require recompiling the code
 COPY config/runtime.exs config/

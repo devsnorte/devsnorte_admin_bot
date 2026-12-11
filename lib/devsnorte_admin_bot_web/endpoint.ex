@@ -44,6 +44,7 @@ defmodule DevsnorteAdminBotWeb.Endpoint do
     from: :devsnorte_admin_bot,
     gzip: not code_reloading?,
     only: DevsnorteAdminBotWeb.static_paths(),
+    only_matching: ~w(app-),
     raise_on_missing_only: code_reloading?
 
   # Code reloading can be explicitly enabled under the

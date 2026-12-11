@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="csrf-token" content={get_csrf_token()} />
     <.live_title suffix=" · Devs Norte">{assigns[:page_title] || "Moderação"}</.live_title>
-    <link rel="stylesheet" href={~p"/app.css"} />
+    <link phx-track-static rel="stylesheet" href={~p"/app.css"} />
     <script src="/vendor/phoenix/phoenix.min.js">
     </script>
     <script src="/vendor/phoenix_html/phoenix_html.js">

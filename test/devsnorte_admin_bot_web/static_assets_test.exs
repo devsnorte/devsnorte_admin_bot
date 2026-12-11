@@ -18,4 +18,19 @@ defmodule DevsnorteAdminBotWeb.StaticAssetsTest do
     assert html =~ "new LiveView.LiveSocket"
     assert html =~ "/vendor/phoenix_html/phoenix_html.js"
   end
+
+  test "tracks the release stylesheet and gives icons a fallback size", %{conn: conn} do
+    page = conn |> get("/") |> html_response(200) |> LazyHTML.from_document()
+    path = DevsnorteAdminBotWeb.Endpoint.static_path("/app.css")
+
+    assert [^path] =
+             page
+             |> LazyHTML.query("link[rel=stylesheet][phx-track-static]")
+             |> LazyHTML.attribute("href")
+
+    icons = LazyHTML.query(page, "svg.icon")
+    assert [_ | _] = widths = LazyHTML.attribute(icons, "width")
+    assert Enum.all?(widths, &(&1 == "20"))
+    assert LazyHTML.attribute(icons, "height") == widths
+  end
 end
