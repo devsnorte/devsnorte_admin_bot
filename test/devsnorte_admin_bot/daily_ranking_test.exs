@@ -13,7 +13,10 @@ defmodule DevsnorteAdminBot.DailyRankingTest do
     members =
       for {name, n} <- Enum.with_index(names) do
         m = member(%{name: name})
-        for _ <- 1..(6 - n), do: message(m, %{status: :ok, sent_at: @yesterday})
+
+        for _ <- 1..(6 - n),
+            do: message(m, %{ranking_topic: :community, status: :ok, sent_at: @yesterday})
+
         m
       end
 
@@ -23,10 +26,25 @@ defmodule DevsnorteAdminBot.DailyRankingTest do
         do: message(outsider, %{status: :ok, group_jid: "9@g.us", sent_at: @yesterday})
 
     # Belém midnight is 03:00 UTC, so only the first of these counts for yesterday.
-    message(hd(members), %{status: :ok, sent_at: ~U[2026-12-11 02:59:59Z]})
-    message(hd(members), %{status: :ok, sent_at: ~U[2026-12-11 03:00:00Z]})
+    message(hd(members), %{
+      ranking_topic: :community,
+      status: :ok,
+      sent_at: ~U[2026-12-11 02:59:59Z]
+    })
+
+    message(hd(members), %{
+      ranking_topic: :community,
+      status: :ok,
+      sent_at: ~U[2026-12-11 03:00:00Z]
+    })
+
     message(hd(members), %{status: :violation, sent_at: @yesterday})
-    message(hd(members), %{status: :ok, sent_at: ~U[2026-12-10 02:59:59Z]})
+
+    message(hd(members), %{
+      ranking_topic: :community,
+      status: :ok,
+      sent_at: ~U[2026-12-10 02:59:59Z]
+    })
 
     test_pid = self()
 
@@ -57,12 +75,12 @@ defmodule DevsnorteAdminBot.DailyRankingTest do
 
   test "a failed send retains the snapshot and the same delivery identity for a retry" do
     m = member(%{name: "Ana"})
-    message(m, %{status: :ok, sent_at: @yesterday})
+    message(m, %{ranking_topic: :community, status: :ok, sent_at: @yesterday})
     Req.Test.stub(Bridge, &Plug.Conn.send_resp(&1, 502, "down"))
     assert {:error, _} = DailyRanking.publish(@morning, @morning)
     post = Repo.one!(RankingPost)
     assert post.sent_at == nil
-    message(m, %{status: :ok, sent_at: @yesterday})
+    message(m, %{ranking_topic: :community, status: :ok, sent_at: @yesterday})
 
     Req.Test.stub(Bridge, fn conn ->
       {:ok, body, conn} = Plug.Conn.read_body(conn)
@@ -84,7 +102,7 @@ defmodule DevsnorteAdminBot.DailyRankingTest do
   test "empty days and jobs outside this morning send nothing" do
     Req.Test.stub(Bridge, fn _conn -> flunk("unexpected ranking") end)
     assert :ok = DailyRanking.publish(@morning, @morning)
-    message(member(), %{status: :ok, sent_at: @yesterday})
+    message(member(), %{ranking_topic: :community, status: :ok, sent_at: @yesterday})
 
     for now <- [~U[2026-12-11 09:59:59Z], ~U[2026-12-11 15:00:00Z], ~U[2026-12-12 11:00:00Z]] do
       assert :ok = DailyRanking.publish(@morning, now)

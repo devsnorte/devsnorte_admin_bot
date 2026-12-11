@@ -3,7 +3,7 @@ defmodule DevsnorteAdminBot.RankingTopicWorker do
   use Oban.Worker, queue: :ranking_topics, max_attempts: 4
 
   import Ecto.Query
-  alias DevsnorteAdminBot.Moderation.Policy
+  alias DevsnorteAdminBot.Moderation.{Message, Policy}
   alias DevsnorteAdminBot.{Rankings, Repo}
 
   @questions [
@@ -34,6 +34,42 @@ defmodule DevsnorteAdminBot.RankingTopicWorker do
   end
 
   @impl true
+  def perform(%Oban.Job{args: %{"group" => group, "week_start" => iso_date}}) do
+    if Policy.live_group?(group) do
+      monday = Date.from_iso8601!(iso_date)
+      start = Rankings.day_start(monday)
+      finish = Rankings.day_start(Date.add(monday, 7))
+
+      Repo.transact(
+        fn ->
+          # Also release legacy rows still under review so a later approval scores them normally.
+          legacy =
+            from m in Message,
+              where:
+                m.group_jid == ^group and m.ranking_topic == :legacy and
+                  m.sent_at >= ^start and m.sent_at < ^finish
+
+          Repo.update_all(legacy, set: [ranking_topic: nil])
+
+          jobs =
+            from m in eligible_texts(group),
+              where: is_nil(m.ranking_topic) and m.sent_at >= ^start and m.sent_at < ^finish,
+              order_by: [asc: m.sent_at, asc: m.id],
+              select: %{group: m.group_jid, id: m.id, revision: m.revision}
+
+          Enum.each(Repo.all(jobs), fn args ->
+            Oban.insert!(new(args, unique: [period: :infinity, states: :incomplete]))
+          end)
+
+          {:ok, :queued}
+        end,
+        mode: :immediate
+      )
+    else
+      :ok
+    end
+  end
+
   def perform(%Oban.Job{args: %{"group" => group, "id" => id, "revision" => revision}}) do
     query = pending(group, id, revision)
 

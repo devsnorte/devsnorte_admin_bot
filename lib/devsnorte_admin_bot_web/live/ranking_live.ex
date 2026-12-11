@@ -107,10 +107,10 @@ defmodule DevsnorteAdminBotWeb.RankingLive do
         <details id="ranking-rules" class="ranking-rules">
           <summary>Como os pontos são contados</summary>
           <p :if={Policy.live_group?(@group)}>
-            No Devs Norte, conversas sobre tecnologia valem 2 pontos. Vagas, encontros e outras
+            No Devs Norte, conversas sobre tecnologia valem 3 pontos. Vagas, encontros e outras
             mensagens da comunidade valem 1 ponto. Um assunto claramente fora de tecnologia e
             da comunidade desconta 1 ponto. Respostas curtas usam as últimas seis mensagens
-            dos 15 minutos anteriores. Em caso de dúvida, a mensagem vale 1 ponto.
+            dos 15 minutos anteriores. Mensagens de assunto incerto ou sem texto valem 0 pontos.
           </p>
           <p :if={!Policy.live_group?(@group)}>Cada mensagem aprovada vale 1 ponto.</p>
           <p>

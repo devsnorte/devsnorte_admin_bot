@@ -97,11 +97,11 @@ defmodule DevsnorteAdminBot.RankingTopicWorkerTest do
     end
 
     assert Enum.map(Rankings.top(@group, @now), &{&1.member_id, &1.score}) == [
-             {ana.id, 2},
+             {ana.id, 3},
              {bob.id, -1}
            ]
 
-    assert [%{score: 2}] = Rankings.yesterday_top_five(@group, ~D[2026-12-10])
+    assert [%{score: 3}] = Rankings.yesterday_top_five(@group, ~D[2026-12-10])
     assert Repo.aggregate(Infringement, :count) == 0
     assert Repo.aggregate(Action, :count) == 0
   end
@@ -120,7 +120,7 @@ defmodule DevsnorteAdminBot.RankingTopicWorkerTest do
     Req.Test.stub(Jev.HTTP, &Jev.Test.error(&1, 503, "unavailable"))
     assert {:error, _} = run(post)
     assert Repo.reload!(post).ranking_topic == nil
-    assert [%{score: 3}] = Rankings.top(@group, @now)
+    assert [%{score: 0}] = Rankings.top(@group, @now)
   end
 
   test "edits invalidate a score, ignore stale results and score the new revision once" do
@@ -159,7 +159,7 @@ defmodule DevsnorteAdminBot.RankingTopicWorkerTest do
     assert Repo.reload!(edited).ranking_topic == nil
     stub(:technology, 0.96)
     assert :ok = run(edited)
-    assert [%{score: 2}] = Rankings.top(@group, @now)
+    assert [%{score: 3}] = Rankings.top(@group, @now)
   end
 
   test "an edit during a classification request cannot apply the old deduction" do
@@ -185,6 +185,66 @@ defmodule DevsnorteAdminBot.RankingTopicWorkerTest do
 
     assert :ok = run(post)
     assert %{revision: 1, ranking_topic: nil, status: :ok} = Repo.reload!(post)
+  end
+
+  test "backfills only the requested group and week and reuses completed and queued work" do
+    m = member()
+    weekly = %{ranking_topic: :legacy, status: :ok, sent_at: ~U[2026-12-07 03:00:00Z]}
+    eligible = message(m, weekly)
+    pending = message(m, %{weekly | ranking_topic: nil})
+    receipt = message(m, %{weekly | ranking_topic: :technology})
+    media = message(m, Map.merge(weekly, %{kind: :image, text: nil}))
+    review = review_message(m, Map.put(weekly, :status, :review))
+    previous = message(m, %{weekly | sent_at: ~U[2026-12-07 02:59:59Z]})
+    later = message(m, %{weekly | sent_at: ~U[2026-12-14 03:00:00Z]})
+    other = message(m, Map.put(weekly, :group_jid, "other@g.us"))
+    :ok = RankingTopicWorker.enqueue(pending)
+
+    for _ <- 1..2 do
+      assert {:ok, :queued} =
+               perform_job(RankingTopicWorker, %{group: @group, week_start: "2026-12-07"})
+    end
+
+    for post <- [eligible, pending] do
+      assert [_] = all_enqueued(worker: RankingTopicWorker, args: args(post))
+    end
+
+    for post <- [receipt, review, media, previous, later, other] do
+      refute_enqueued(worker: RankingTopicWorker, args: args(post))
+    end
+
+    for post <- [previous, later, other], do: assert(Repo.reload!(post).ranking_topic == :legacy)
+    assert Repo.reload!(receipt).ranking_topic == :technology
+    assert Repo.reload!(review).ranking_topic == nil
+    assert :ok = Moderation.dismiss_review(review.id, "admin@test")
+    assert_enqueued(worker: RankingTopicWorker, args: args(review))
+    stub(:technology, 0.96)
+    assert :ok = run(eligible)
+    assert [%{score: 6}] = Rankings.top(@group, @now)
+  end
+
+  test "uses all four new weights from Monday in Belém and preserves earlier totals" do
+    m = member()
+    before = ~U[2026-12-07 02:59:59Z]
+    after_start = ~U[2026-12-07 03:00:00Z]
+
+    for at <- [before, after_start], topic <- [:technology, :community, :unclear, :off_topic] do
+      message(m, %{status: :ok, sent_at: at, ranking_topic: topic})
+    end
+
+    assert [%{score: 3}] = Rankings.top(@group, before)
+    assert [%{score: 3}] = Rankings.top(@group, after_start)
+
+    for {topic, expected} <- [{:technology, 3}, {:community, 1}, {:unclear, 0}, {:off_topic, -1}] do
+      speaker = member()
+      message(speaker, %{status: :ok, sent_at: after_start, ranking_topic: topic})
+
+      assert %{score: ^expected} =
+               Enum.find(Rankings.top(@group, after_start), &(&1.member_id == speaker.id))
+    end
+
+    message(m, %{status: :ok, sent_at: after_start, group_jid: "other@g.us"})
+    assert [%{score: 1}] = Rankings.top("other@g.us", after_start)
   end
 
   test "scores accepted verdicts, dismissed reviews and exempt admins, leaving exclusions and legacy points intact" do

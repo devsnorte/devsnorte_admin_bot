@@ -6,6 +6,7 @@ defmodule DevsnorteAdminBot.Rankings do
   alias DevsnorteAdminBot.Repo
 
   @utc_offset_hours -3
+  @topic_scoring_week ~D[2026-12-07]
 
   def groups do
     observed =
@@ -39,6 +40,12 @@ defmodule DevsnorteAdminBot.Rankings do
   end
 
   defp scored(group, start, finish, limit) do
+    # Weekly and daily periods both begin at midnight in Belém.
+    {technology, unclassified} =
+      if Policy.live_group?(group) and not DateTime.before?(start, day_start(@topic_scoring_week)),
+        do: {3, 0},
+        else: {2, 1}
+
     totals =
       from m in eligible_messages(group),
         where: m.sent_at >= ^start and m.sent_at <= ^finish,
@@ -49,8 +56,10 @@ defmodule DevsnorteAdminBot.Rankings do
             type(
               sum(
                 fragment(
-                  "CASE ? WHEN 'technology' THEN 2 WHEN 'off_topic' THEN -1 ELSE 1 END",
-                  m.ranking_topic
+                  "CASE ? WHEN 'technology' THEN ? WHEN 'community' THEN 1 WHEN 'off_topic' THEN -1 ELSE ? END",
+                  m.ranking_topic,
+                  ^technology,
+                  ^unclassified
                 )
               ),
               :integer

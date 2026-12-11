@@ -4,26 +4,26 @@ defmodule DevsnorteAdminBot.RankingsTest do
 
   alias DevsnorteAdminBot.{Moderation, Rankings}
   @group "120363@g.us"
-  @now ~U[2026-12-09 12:00:00Z]
+  @now ~U[2026-12-02 12:00:00Z]
 
   test "counts every eligible message without a daily cap, by group and week in Belém" do
     ana = member()
     bob = member()
 
     for _ <- 1..12 do
-      message(ana, %{status: :ok, sent_at: ~U[2026-12-08 02:59:59Z]})
+      message(ana, %{status: :ok, sent_at: ~U[2026-12-01 02:59:59Z]})
     end
 
     for attrs <- [
-          %{sent_at: ~U[2026-12-08 03:00:00Z]},
-          %{sent_at: ~U[2026-12-07 02:59:59Z]},
-          %{sent_at: ~U[2026-12-09 12:00:01Z]},
+          %{sent_at: ~U[2026-12-01 03:00:00Z]},
+          %{sent_at: ~U[2026-11-30 02:59:59Z]},
+          %{sent_at: ~U[2026-12-02 12:00:01Z]},
           %{sent_at: @now, group_jid: "2@g.us"}
         ] do
       message(ana, Map.put(attrs, :status, :ok))
     end
 
-    message(bob, %{status: :skipped, sender_is_admin: true, sent_at: ~U[2026-12-07 03:00:00Z]})
+    message(bob, %{status: :skipped, sender_is_admin: true, sent_at: ~U[2026-11-30 03:00:00Z]})
 
     assert Enum.map(Rankings.top(@group, @now), &{&1.member_id, &1.score}) == [
              {ana.id, 13},
@@ -31,8 +31,8 @@ defmodule DevsnorteAdminBot.RankingsTest do
            ]
 
     assert [%{score: 1}] = Rankings.top("2@g.us", @now)
-    assert [%{score: 1}] = Rankings.top(@group, ~U[2026-12-07 02:59:59Z])
-    assert [] = Rankings.top(@group, ~U[2026-12-14 03:00:00Z])
+    assert [%{score: 1}] = Rankings.top(@group, ~U[2026-11-30 02:59:59Z])
+    assert [] = Rankings.top(@group, ~U[2026-12-07 03:00:00Z])
   end
 
   test "counts finalized contributions, respects edits, and reacts to review decisions" do
@@ -80,7 +80,7 @@ defmodule DevsnorteAdminBot.RankingsTest do
                Map.merge(attrs, %{
                  "text" => "editada",
                  "edited" => true,
-                 "edited_at" => "2026-12-09T12:01:00Z"
+                 "edited_at" => "2026-12-02T12:01:00Z"
                })
              )
 
