@@ -21,7 +21,8 @@ defmodule DevsnorteAdminBotWeb.RankingLiveTest do
     message(ana, %{status: :ok})
     message(outro, %{status: :ok, group_jid: "2@g.us"})
     send(view.pid, {:moderation, :changed})
-    assert has_element?(view, "#rank-member-#{ana.id} td:last-child", "1")
+    assert has_element?(view, ".standings-leader a[href='/members/#{ana.id}']", "Ana")
+    assert has_element?(view, "#rank-member-#{ana.id} .standings-score strong", "1")
     refute has_element?(view, "#rank-member-#{outro.id}")
     form(view, "#ranking-group", group: "2@g.us") |> render_change()
     assert_patch(view, "/ranking?group=2%40g.us")
@@ -29,8 +30,18 @@ defmodule DevsnorteAdminBotWeb.RankingLiveTest do
     refute has_element?(view, "#rank-member-#{ana.id}")
     message(outro, %{status: :ok, group_jid: "2@g.us"})
     send(view.pid, {:moderation, :changed})
-    assert has_element?(view, "#rank-member-#{outro.id} td:last-child", "2")
+    assert has_element?(view, "#rank-member-#{outro.id} .standings-score strong", "2")
     send(view.pid, :new_week)
     assert has_element?(view, "#ranking-group option[selected][value='2@g.us']")
+  end
+
+  test "gives tied leaders the same place and keeps scoring help available", %{conn: conn} do
+    for name <- ["Ana", "Bia"], do: message(member(%{name: name}), %{status: :ok})
+
+    {:ok, view, _} = live(conn, "/ranking")
+    assert has_element?(view, ".standings-leader:nth-child(1) .standings-place", "1º")
+    assert has_element?(view, ".standings-leader:nth-child(2) .standings-place", "1º")
+    assert has_element?(view, "#ranking-rules summary", "Como os pontos são contados")
+    assert has_element?(view, "#ranking-rules p", "sem limite diário")
   end
 end

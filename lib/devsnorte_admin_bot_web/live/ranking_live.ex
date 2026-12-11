@@ -64,47 +64,55 @@ defmodule DevsnorteAdminBotWeb.RankingLive do
       enforcement={@enforcement}
       bridge={@bridge}
     >
-      <div class="page-heading"><h1>Ranking semanal</h1></div>
-      <form :if={length(@groups) > 1} id="ranking-group" phx-change="select_group">
-        <label for="group">Grupo</label>
-        <select id="group" name="group">
-          <option :for={group <- @groups} value={group} selected={group == @group}>
-            {group_name(group)}
-          </option>
-        </select>
-      </form>
-      <div class="ranking-period">
-        <strong :if={@group && length(@groups) == 1}>{group_name(@group)}</strong>
-        <span>
-          {Calendar.strftime(@start, "%d/%m")} a {Calendar.strftime(@finish, "%d/%m/%Y")} · Horário de Belém
-        </span>
-      </div>
-      <p class="ranking-rule">
-        Cada mensagem aprovada vale 1 ponto, sem limite diário. Mensagens de administradores
-        também contam. Mensagens de voz e figurinhas com som ficam fora do ranking.
-      </p>
-      <p :if={@rows == []} class="empty"><.icon name="ranking" /> Ninguém pontuou neste grupo nesta semana.</p>
-      <div :if={@rows != []} class="ranking-board">
-        <table>
-          <caption class="sr-only">Os dez participantes com mais pontos nesta semana</caption>
-          <thead>
-            <tr>
-              <th scope="col">Posição</th><th scope="col">Participante</th><th scope="col">Pontos</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr :for={row <- @rows} id={"rank-member-#{row.member_id}"}>
-              <td>{row.place}º</td>
-              <th scope="row">
-                <.link class="member-link" navigate={~p"/members/#{row.member_id}"}>
-                  {Rankings.name(row)}
-                </.link>
-              </th>
-              <td>{row.score}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <section class="ranking" aria-labelledby="ranking-title">
+        <header class="ranking-head">
+          <strong :if={@group && length(@groups) == 1} class="ranking-group-name">
+            {group_name(@group)}
+          </strong>
+          <form :if={length(@groups) > 1} id="ranking-group" phx-change="select_group">
+            <label for="group">Grupo</label>
+            <select id="group" name="group">
+              <option :for={group <- @groups} value={group} selected={group == @group}>
+                {group_name(group)}
+              </option>
+            </select>
+          </form>
+          <h1 id="ranking-title">Ranking semanal</h1>
+          <p class="ranking-period">
+            <time datetime={Date.to_iso8601(@start)}>{Calendar.strftime(@start, "%d/%m")}</time>
+            a <time datetime={Date.to_iso8601(@finish)}>{Calendar.strftime(@finish, "%d/%m/%Y")}</time>
+          </p>
+        </header>
+
+        <p :if={@rows == []} class="empty">
+          <.icon name="ranking" /> Ninguém pontuou neste grupo nesta semana.
+        </p>
+        <ol :if={@rows != []} class="standings" role="list" aria-label="Até dez participantes com mais pontos">
+          <li
+            :for={row <- @rows}
+            id={"rank-member-#{row.member_id}"}
+            class={row.place == 1 && "standings-leader"}
+          >
+            <.link navigate={~p"/members/#{row.member_id}"} class="standings-link">
+              <span class="standings-place">{row.place}º<span class="sr-only"> lugar</span></span>
+              <bdi class="standings-name">{Rankings.name(row)}</bdi>
+              <span class="standings-score">
+                <strong>{row.score}</strong>
+                <span>{if row.score == 1, do: "ponto", else: "pontos"}</span>
+              </span>
+            </.link>
+          </li>
+        </ol>
+
+        <details id="ranking-rules" class="ranking-rules">
+          <summary>Como os pontos são contados</summary>
+          <p>
+            Cada mensagem aprovada vale 1 ponto, sem limite diário. Mensagens de administradores
+            também contam. Mensagens de voz e figurinhas com som ficam fora do ranking.
+            A semana começa na segunda-feira, à meia-noite, no horário de Belém.
+          </p>
+        </details>
+      </section>
     </Layouts.app>
     """
   end

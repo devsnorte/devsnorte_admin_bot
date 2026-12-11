@@ -52,7 +52,7 @@ defmodule DevsnorteAdminBotWeb.Layouts do
       <p :if={@enforcement == :sound_stickers} class="banner-warn">
         O bot apaga apenas figurinhas com som. As demais ações ficam em simulação.
       </p>
-      <p :if={@enforcement == :group_media} class="banner-warn">
+      <p :if={@enforcement == :group_media && @section != :ranking} class="banner-warn">
         <strong>Regra do Devs Norte</strong>
         Mensagens de voz e figurinhas com som de membros geram uma infração e são apagadas.
       </p>
