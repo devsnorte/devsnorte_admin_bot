@@ -7,11 +7,12 @@ defmodule DevsnorteAdminBot.Moderation.StickerSpam do
   alias DevsnorteAdminBot.Moderation.{Action, Message, Policy}
   alias DevsnorteAdminBot.Repo
 
+  @pause_minutes 10
   @warning_days 90
 
   def text do
     "Olá! No Devs Norte, envie no máximo duas figurinhas seguidas. " <>
-      "A sequência termina quando você envia outro tipo de mensagem no grupo. " <>
+      "A sequência termina quando você envia outro tipo de mensagem no grupo ou passa #{@pause_minutes} minutos sem enviar figurinhas. " <>
       "Se repetir o spam em outra sequência nos próximos #{@warning_days} dias, você será removido do grupo."
   end
 
@@ -30,15 +31,25 @@ defmodule DevsnorteAdminBot.Moderation.StickerSpam do
             select: {m.kind, m.sender_is_admin, m.sent_at}
         )
 
-      case previous do
-        [{:sticker, _, _}, {:sticker, _, _}, {:sticker, _, _}] -> nil
-        [{:sticker, false, _}, {:sticker, false, first} | _] -> check_warning(message, first)
+      case consecutive(previous, message.sent_at) do
+        [{false, _}, {false, first}] -> check_warning(message, first)
         _ -> nil
       end
     end
   end
 
   def action(_message), do: nil
+
+  # Compare adjacent posts so every sticker restarts the inactivity timer.
+  defp consecutive([{:sticker, admin, at} | rest], later) do
+    if DateTime.diff(later, at, :second) < @pause_minutes * 60 do
+      [{admin, at} | consecutive(rest, at)]
+    else
+      []
+    end
+  end
+
+  defp consecutive(_, _), do: []
 
   defp check_warning(message, first) do
     cutoff = DateTime.add(message.sent_at, -@warning_days, :day)

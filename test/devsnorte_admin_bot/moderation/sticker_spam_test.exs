@@ -71,13 +71,31 @@ defmodule DevsnorteAdminBot.Moderation.StickerSpamTest do
     assert Repo.all(Infringement) == []
   end
 
-  test "pauses, other people and other groups do not break the sequence", %{now: now} do
-    sticker(now, -86400)
-    text_message(now, -100, %{"sender_jid" => "other@lid"})
-    sticker(now, -90)
+  test "gaps under ten minutes, other people and other groups do not break the sequence", %{
+    now: now
+  } do
+    sticker(now, -1198)
+    text_message(now, -600, %{"sender_jid" => "other@lid"})
+    sticker(now, -599)
     text_message(now, -1, %{"group_jid" => "other@g.us"})
     third = sticker(now, 0)
     assert Repo.get_by!(Action, kind: :warn_stickers).message_id == third["id"]
+  end
+
+  test "ten minutes since the last sticker starts a fresh sequence", %{now: now} do
+    for t <- [-601, -600, 0, 1], do: sticker(now, t)
+    assert Repo.all(Action) == []
+    third = sticker(now, 2)
+    assert Repo.get_by!(Action, kind: :warn_stickers).message_id == third["id"]
+  end
+
+  test "after delivery a new burst requires three stickers following a full pause", %{now: now} do
+    for t <- [-2, -1, 0], do: sticker(now, t)
+    Repo.update_all(Action, set: [status: :done, updated_at: now])
+    for t <- [599, 600, 601, 1201, 1202], do: sticker(now, t)
+    refute Repo.get_by(Action, kind: :remove_member)
+    third = sticker(now, 1203)
+    assert Repo.get_by!(Action, kind: :remove_member).message_id == third["id"]
   end
 
   test "the sender's own other messages reset the count even within one second", %{now: now} do
