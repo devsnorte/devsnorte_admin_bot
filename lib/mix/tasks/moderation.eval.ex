@@ -27,7 +27,11 @@ defmodule Mix.Tasks.Moderation.Eval do
     {messages, _} =
       Code.eval_file(Path.join(:code.priv_dir(:devsnorte_admin_bot), "eval/messages.exs"))
 
-    results = Enum.map(messages, fn {expected, text} -> evaluate(expected, text) end)
+    results =
+      Enum.map(messages, fn
+        {expected, text} -> evaluate(expected, text, [])
+        {expected, text, context} -> evaluate(expected, text, context)
+      end)
 
     print_table(results)
     print_summary(results)
@@ -51,22 +55,22 @@ defmodule Mix.Tasks.Moderation.Eval do
     end
   end
 
-  defp evaluate(expected, text) do
+  defp evaluate(expected, text, context) do
     base = %{expected: expected, text: text, jev: nil, flagged: nil, claude: nil, error: nil}
 
     case Screen.screen(text) do
       {:ok, reply} ->
         flagged = Screen.flagged?(reply)
         base = %{base | jev: jev_summary(reply), flagged: flagged}
-        if flagged, do: judge(base, text), else: base
+        if flagged, do: judge(base, text, context), else: base
 
       {:error, reason} ->
         %{base | error: {:screen, reason}}
     end
   end
 
-  defp judge(base, text) do
-    case Judge.judge(text) do
+  defp judge(base, text, context) do
+    case Judge.judge(text, [], context) do
       {:ok, verdict} -> %{base | claude: verdict}
       {:error, reason} -> %{base | error: {:judge, reason}}
     end

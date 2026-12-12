@@ -63,7 +63,7 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorker do
   end
 
   defp route(message, images, job) do
-    with {:ok, verdict} <- Judge.judge(message.text, images),
+    with {:ok, verdict} <- judge(message, images),
          {:ok, _result} <- Moderation.apply_verdict(message, nil, verdict, "bot") do
       :ok
     else
@@ -82,12 +82,16 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorker do
 
   defp judge_if_flagged(message, screen) do
     if Screen.flagged?(screen) do
-      with {:ok, verdict} <- Judge.judge(message.text) do
+      with {:ok, verdict} <- judge(message, []) do
         Moderation.apply_verdict(message, screen, verdict, "bot")
       end
     else
       Moderation.finish(message, :ok, screen: screen)
     end
+  end
+
+  defp judge(message, images) do
+    Judge.judge(message.text, images, Moderation.conversation_context(message))
   end
 
   defp fail(message, %Oban.Job{attempt: attempt, max_attempts: max}, _reason)

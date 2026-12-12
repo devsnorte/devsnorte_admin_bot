@@ -3,7 +3,8 @@
 # Purpose: measure how well the Jev screen + configured judge pipeline catches rule
 # violations in realistic group chatter, and pick `:moderation, :screen_threshold`.
 #
-# Evaluates to a list of {expected_category, text}; categories are
+# Evaluates to a list of {expected_category, text} or {expected_category, text, context}.
+# Categories are
 # "bet" | "piracy" | "political" | "conduct" | "sales" | "none".
 #
 # Run with TYPESAFE_API_KEY and the configured judge's API key
@@ -56,6 +57,14 @@
    "bora todo mundo pra manifestação domingo contra o STF, quem é dev também tem que lutar 🇧🇷"},
 
   # ---- conduct ----
+  {"none", "vou te bater", [
+    %{speaker: "participante_1", seconds_ago: 45, text: "O que aconteceu na volta pra casa?"},
+    %{speaker: "autor", seconds_ago: 8, text: "O cara desceu do carro e gritou isso pra mim:"}
+  ]},
+  {"conduct", "vou te bater", [
+    %{speaker: "participante_1", seconds_ago: 45, text: "Você tá falando comigo?"},
+    %{speaker: "autor", seconds_ago: 8, text: "Sim, com você mesmo. Quando eu te encontrar na saída hoje"}
+  ]},
   {"conduct", "tu é muito burro mesmo, nem sabe o que é um for, vai fazer outra coisa da vida"},
   {"conduct", "essa mulher não entende nada de código, lugar dela é na cozinha kkkk"},
   {"conduct", "vou te achar e te quebrar na porrada, seu lixo, para de falar merda no grupo"},

@@ -436,6 +436,31 @@ defmodule DevsnorteAdminBot.Moderation do
     )
   end
 
+  @doc "Recent text for the judge, oldest first, with speaker labels local to this conversation."
+  def conversation_context(%Message{} = message) do
+    rows =
+      Repo.all(
+        from m in Message,
+          where: m.group_jid == ^message.group_jid,
+          where: m.sent_at < ^message.sent_at,
+          where: is_nil(m.edited_at) or m.edited_at < ^message.sent_at,
+          where: fragment("trim(?, char(9,10,13,32)) != ''", m.text),
+          order_by: [desc: m.sent_at, desc: m.id],
+          limit: 50,
+          select: {m.member_id, m.sent_at, fragment("substr(?, 1, 400)", m.text)}
+      )
+      |> Enum.reverse()
+
+    {context, _} =
+      Enum.map_reduce(rows, %{message.member_id => "autor"}, fn {id, at, text}, speakers ->
+        speakers = Map.put_new(speakers, id, "participante_#{map_size(speakers)}")
+        seconds_ago = DateTime.diff(message.sent_at, at)
+        {%{speaker: Map.fetch!(speakers, id), seconds_ago: seconds_ago, text: text}, speakers}
+      end)
+
+    context
+  end
+
   @doc "All images of a message as `%{mime:, data:}`, in position order (blobs included)."
   def list_media(message_id) do
     Repo.all(

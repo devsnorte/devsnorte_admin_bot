@@ -66,7 +66,22 @@ defmodule Mix.Tasks.Moderation.EvalTest do
       Code.eval_file(Path.join(:code.priv_dir(:devsnorte_admin_bot), "eval/messages.exs"))
 
     assert length(messages) >= 30
-    assert Enum.all?(messages, fn {c, t} -> c in @categories and is_binary(t) and t != "" end)
+
+    for example <- messages do
+      {category, text, context} =
+        case example do
+          {c, t} -> {c, t, []}
+          {c, t, history} -> {c, t, history}
+        end
+
+      assert category in @categories
+      assert is_binary(text) and text != ""
+
+      for turn <- context do
+        %{speaker: speaker, text: excerpt, seconds_ago: age} = turn
+        assert is_binary(speaker) and is_binary(excerpt) and is_integer(age) and age > 0
+      end
+    end
 
     counts = Enum.frequencies_by(messages, &elem(&1, 0))
     for c <- @categories, do: assert(counts[c] >= 5, "category #{c} has #{counts[c]}")
