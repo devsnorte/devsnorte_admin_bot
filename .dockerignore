@@ -55,3 +55,12 @@ erl_crash.dump
 .claude*
 .envrc
 /docs/
+*.sqlite*
+*.db.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.log
+*.img
+*.bak

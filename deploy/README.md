@@ -1,17 +1,17 @@
 # Deploy on Oak
 
-The Oak deployment runs Phoenix (`devsnorte-admin-bot`) and the WhatsApp bridge (`devsnorte-wa`) on the private Oak network. The `data` and `session` volumes hold the moderation history and the linked device. Open the [activity panel](https://moderacao.example.com/activity) through Cloudflare Access to follow deletions. Oak uses `ENFORCEMENT=group_rules` for the configured `LIVE_GROUP_JID` only. This enables real deletions, private warnings and removals. Keep `group_media` for the limited rollout with no removals. Deploy Phoenix before the bridge so it understands the new message kinds.
+The Oak deployment runs Phoenix (`devsnorte-admin-bot`) and the WhatsApp bridge (`devsnorte-wa`) on the private Oak network. The `data` and `session` volumes hold the moderation history and the linked device. Open `/activity` on your dashboard host through Cloudflare Access to follow deletions. Oak uses `ENFORCEMENT=group_rules` for the configured `LIVE_GROUP_JID` only. This enables real deletions, private warnings and removals. Keep `group_media` for the limited rollout with no removals. Deploy Phoenix before the bridge so it understands the new message kinds.
 
 - Voice notes, audio attachments and sound stickers each incur one strike. Three active strikes from the same group in 90 days trigger removal. A confirmed betting promotion triggers immediate removal.
 - Sales and native group Status posts require a permission check in the review panel. Dismiss authorized posts. Check captionless PDFs manually for distribution rights. Known admins are exempt.
 - The third consecutive silent sticker from one member triggers one private warning without a strike. The count resets when the member posts a different message type in that group or goes 10 minutes without sending a sticker there. A new sequence of three after successful warning delivery triggers removal for 90 days from delivery. The frequency check is separate from image moderation.
 - The judge receives up to 50 earlier text excerpts from the same group, up to 400 characters each, with relative times and local speaker labels.
 
-The [weekly leaderboard](https://moderacao.example.com/ranking) is available to signed-in admins. It ranks up to ten participants per group by points earned on eligible messages, with no daily cap. From the week beginning December 7, 2026 in Belém, technical contributions in Devs Norte earn three points, community contributions earn one, unclear contributions earn zero, and a clearly unrelated contribution deducts one. The separate Jev ranking job uses the current text or caption and up to six earlier eligible texts from the same group within 15 minutes. Eligible media without text earn zero. The rollout queues unclassified eligible texts from that week and reuses existing topic decisions. Morning posts recognize only positive daily totals. The week begins on Monday at midnight in Belém. Scores use the stored message history and reflect moderation decisions and edits.
+The weekly leaderboard at `/ranking` is available to signed-in admins. It ranks up to ten participants per group by points earned on eligible messages, with no daily cap. From the week beginning December 7, 2026 in Belém, technical contributions in Devs Norte earn three points, community contributions earn one, unclear contributions earn zero, and a clearly unrelated contribution deducts one. The separate Jev ranking job uses the current text or caption and up to six earlier eligible texts from the same group within 15 minutes. Eligible media without text earn zero. The rollout queues unclassified eligible texts from that week and reuses existing topic decisions. Morning posts recognize only positive daily totals. The week begins on Monday at midnight in Belém. Scores use the stored message history and reflect moderation decisions and edits.
 
 At 08:00 Belém time the bot posts yesterday’s five highest-scoring speakers in Devs Norte. Quiet days produce no post. A shorter list is sent when fewer than five people scored. After a morning outage, the scheduler checks every five minutes until noon. Each group and posting date has one saved announcement and one WhatsApp message ID for retries.
 
-Run the following from the project directory on the Oak host. For a new installation, create the two volumes once and store the secrets in Oak first. Protect the dashboard hostname with a Cloudflare Access self-hosted application and an email allow policy before routing DNS to Oak. Set `CF_ACCESS_AUD` to that application's audience tag. The app also needs `SECRET_KEY_BASE`, `BRIDGE_SECRET`, `TYPESAFE_API_KEY` and `OPENAI_API_KEY`. Set the app’s `LIVE_GROUP_JID` to the exact Devs Norte JID before rollout. An unset value disables both Devs Norte media rules. The bridge needs the same `BRIDGE_SECRET` and the comma-separated `WATCH_GROUPS`.
+Run the following from the project directory on the Oak host. For a new installation, create the two volumes once and store the secrets in Oak first. Protect the dashboard hostname with a Cloudflare Access self-hosted application and an email allow policy before routing DNS to Oak. Set `CF_ACCESS_AUD` to that application's audience tag. Set `PHX_HOST` and `CF_ACCESS_TEAM_DOMAIN` in Oak for your deployment. The app also needs `SECRET_KEY_BASE`, `BRIDGE_SECRET`, `TYPESAFE_API_KEY` and `OPENAI_API_KEY`. Set the app’s `LIVE_GROUP_JID` to the exact Devs Norte JID before rollout. An unset value disables both Devs Norte media rules. The bridge needs the same `BRIDGE_SECRET` and the comma-separated `WATCH_GROUPS`.
 
 ```sh
 export OAK_API=http://127.0.0.1:7000
@@ -29,13 +29,13 @@ For first-time pairing, run `python3 deploy/link-oak.py` in an interactive termi
 
 For updates, shut down the guest being replaced and confirm its machine has stopped before redeploying it with its existing volume. Oak can otherwise start two guests on the same SQLite volume during cutover. For the private-warning rollout, bring the updated bridge online before starting the updated Phoenix app. Its migration queues the one-time catch-up job. After a bridge rollout, `oak logs devsnorte-wa` reports the watched group name and `bot_admin` when WhatsApp connects.
 
-# Deploy runbook (deployment-host)
+# Deploy with Docker Compose
 
 Two containers: `app` (Phoenix + SQLite + Oban) and `bridge` (Go, whatsmeow). Only `app` is published, on `127.0.0.1:8097`, and reached through the Cloudflare tunnel behind Cloudflare Access.
 
 > **WARNING: unofficial WhatsApp client.** The bridge uses whatsmeow (WhatsApp Web protocol), not the official API. It violates WhatsApp's Terms of Service and Meta can ban the number at any time. Use a **dedicated number only**, never a personal one. That number must be **admin** in every watched group.
 
-All commands run on deployment-host from `~/devsnorte-admin-bot/deploy` unless stated otherwise.
+All commands run on the deployment host from `~/devsnorte-admin-bot/deploy` unless stated otherwise.
 
 ## 0. Prerequisites
 
@@ -48,9 +48,8 @@ All commands run on deployment-host from `~/devsnorte-admin-bot/deploy` unless s
 ## 1. Copy the repo and create `.env`
 
 ```bash
-git clone <repo-url> ~/devsnorte-admin-bot      # or: rsync -a ./ deployment-host:~/devsnorte-admin-bot/
+git clone <repo-url> ~/devsnorte-admin-bot
 cd ~/devsnorte-admin-bot
-git checkout feature/moderation-v1                       # until merged
 cd deploy
 cp .env.example .env && chmod 600 .env
 openssl rand -hex 32        # -> BRIDGE_SECRET
@@ -112,9 +111,9 @@ Order matters: create the Access application **before** DNS, otherwise the host 
 2. Open the application > Overview, copy the **Application Audience (AUD) tag** into `.env` as `CF_ACCESS_AUD`, then `docker compose up -d app`.
 3. Route DNS. `--config` is mandatory: without it `route dns` ignores the tunnel name and picks the wrong tunnel.
    ```bash
-   cloudflared --config ~/.cloudflared/config.yml tunnel route dns --overwrite-dns example-tunnel <host>
+   cloudflared --config ~/.cloudflared/config.yml tunnel route dns --overwrite-dns <tunnel> <host>
    ```
-   Success: the printed tunnel id is the **example-tunnel** tunnel's (compare with `cloudflared --config ~/.cloudflared/config.yml tunnel list`). If not, stop and fix it.
+   Success: the printed tunnel id is the selected tunnel ID (compare with `cloudflared --config ~/.cloudflared/config.yml tunnel list`). If not, stop and fix it.
 4. Add the ingress rule to `~/.cloudflared/config.yml`, above the catch-all `http_status:404` entry:
    ```yaml
    - hostname: <host>
@@ -125,10 +124,7 @@ Order matters: create the Access application **before** DNS, otherwise the host 
    cloudflared --config ~/.cloudflared/config.yml tunnel ingress validate
    ```
    Success: `OK`.
-6. Restart cloudflared. It dies on SIGHUP, so restart it as root via nsenter:
-   ```bash
-   docker run --rm --privileged --pid=host alpine nsenter -t 1 -m -u -i -n -p -- systemctl restart cloudflared
-   ```
+6. Restart the cloudflared service on the deployment host.
 7. Open `https://<host>` in a browser. Success: Access asks for your e-mail, sends a PIN, then the dashboard loads. A non-listed e-mail must be refused.
 
 ## 7. Smoke test (ENFORCEMENT=off, TEST group)
@@ -150,7 +146,7 @@ From the test account, post the bet message. Success: the message is deleted and
 
 1. Add the real group JID to `WATCH_GROUPS` (comma-separated), `docker compose up -d bridge`.
 2. Keep `ENFORCEMENT=off` for one week. Review false positives on the dashboard; tune `screen_threshold` (`config/config.exs`) and the prompts; rebuild (`docker compose build app && docker compose up -d app`).
-3. Set `ENFORCEMENT=on`, `docker compose up -d app`.
+3. Set `LIVE_GROUP_JID` and `ENFORCEMENT=group_rules`, then run `docker compose up -d app`.
 
 ## Operations
 

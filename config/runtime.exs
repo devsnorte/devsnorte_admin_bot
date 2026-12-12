@@ -23,6 +23,12 @@ end
 config :devsnorte_admin_bot, DevsnorteAdminBotWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
+# Local sessions expire when the BEAM restarts. Production requires a persistent key.
+if config_env() in [:test, :dev] do
+  config :devsnorte_admin_bot, DevsnorteAdminBotWeb.Endpoint,
+    secret_key_base: Base.encode64(:crypto.strong_rand_bytes(64))
+end
+
 # Secrets come from the environment (.env via direnv locally). Never commit them.
 if config_env() != :test do
   enforcement =
@@ -77,11 +83,6 @@ if config_env() == :prod do
     database: database_path,
     pool_size: String.to_integer(System.get_env("POOL_SIZE") || "5")
 
-  # The secret key base is used to sign/encrypt cookies and other secrets.
-  # A default value is used in config/dev.exs and config/test.exs but you
-  # want to use a different value for prod and you most likely don't want
-  # to check this value into version control, so we use an environment
-  # variable instead.
   secret_key_base =
     System.get_env("SECRET_KEY_BASE") ||
       raise """
@@ -91,7 +92,7 @@ if config_env() == :prod do
 
   config :devsnorte_admin_bot, :access,
     mode: :cloudflare,
-    team_domain: System.get_env("CF_ACCESS_TEAM_DOMAIN", "your-team.cloudflareaccess.com"),
+    team_domain: System.fetch_env!("CF_ACCESS_TEAM_DOMAIN"),
     aud:
       System.get_env("CF_ACCESS_AUD") ||
         raise("""

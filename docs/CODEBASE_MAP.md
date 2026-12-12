@@ -274,7 +274,7 @@ sequenceDiagram
 - Oban queues `moderation: 1`, `actions: 1`
 - Judge models `gpt-5.4-mini` and `claude-haiku-5-5`
 
-`runtime.exs` skips these blocks in the test environment. Locally, secrets come from 1Password: `op run --env-file .env.op -- mix phx.server`.
+`runtime.exs` skips these blocks in the test environment. For local 1Password usage create a private, ignored `.env.op` with your own secret references and run `op run --env-file .env.op -- mix phx.server`.
 
 ## Auth
 

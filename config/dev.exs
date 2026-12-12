@@ -20,7 +20,6 @@ config :devsnorte_admin_bot, DevsnorteAdminBotWeb.Endpoint,
   check_origin: false,
   code_reloader: true,
   debug_errors: true,
-  secret_key_base: Base.encode64(:crypto.strong_rand_bytes(64)),
   watchers: []
 
 # ## SSL Support

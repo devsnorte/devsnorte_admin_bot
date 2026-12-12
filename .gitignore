@@ -31,8 +31,22 @@ devsnorte_admin_bot-*.tar
 
 
 # Local secrets (loaded by direnv via .envrc)
-/.env
-/deploy/.env
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+*.db.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.log
+*.img
+*.bak
+/priv/cert/
 
 # Agent worktrees
 /.claude/worktrees/

@@ -28,7 +28,7 @@ dedicated admin number, never a personal one.
 
 ## Architecture
 
-Two processes on deployment-host, one Docker Compose project:
+Two processes on the deployment host, one Docker Compose project:
 
 1. **`wa-bridge`** (Go, whatsmeow). Transport only, no business logic.
    - Linked to the dedicated admin number via QR; session in its own SQLite file.

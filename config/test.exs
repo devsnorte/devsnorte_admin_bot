@@ -14,7 +14,6 @@ config :devsnorte_admin_bot, DevsnorteAdminBot.Repo,
 # you can enable the server option below.
 config :devsnorte_admin_bot, DevsnorteAdminBotWeb.Endpoint,
   http: [ip: {127, 0, 0, 1}, port: 4002],
-  secret_key_base: Base.encode64(:crypto.strong_rand_bytes(64)),
   server: false
 
 # Print only warnings and errors during test

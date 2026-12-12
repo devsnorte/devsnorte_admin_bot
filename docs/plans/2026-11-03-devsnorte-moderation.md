@@ -695,7 +695,7 @@ Commit: `Add moderation dashboard`.
 
 ### Task 14: Cloudflare Access verification
 
-The app is published only through the deployment-host Cloudflare tunnel, bound to `127.0.0.1`. Defense in depth: verify the Access JWT instead of trusting a header.
+The app is published only through the deployment host Cloudflare tunnel, bound to `127.0.0.1`. Defense in depth: verify the Access JWT instead of trusting a header.
 
 `DevsnorteAdminBotWeb.AccessAuth` plug:
 - In `:dev`/`:test` (config `access: :disabled`) assign `admin_email = "dev@localhost"` and put it in the session.
@@ -716,11 +716,11 @@ Commit: `Verify Cloudflare Access JWT`.
 **Files:** `Dockerfile` (from `mix phx.gen.release --docker`), `bridge/Dockerfile`, `deploy/docker-compose.yml`, `deploy/README.md`
 
 - `bridge/Dockerfile`: `golang:1.26-bookworm` (or newer; whatsmeow requires Go ≥ 1.26) build with `CGO_ENABLED=1`, runtime `debian:bookworm-slim` + `ca-certificates`, volume `/data`.
-- `deploy/docker-compose.yml` on deployment-host in its own directory (`~/devsnorte-admin-bot/`), NOT inside example-tunnel: services `app` (port `127.0.0.1:<free port>:4000`, volume for `DATABASE_PATH`, env from `.env`) and `bridge` (no published port; reaches `app` at `http://app:4000`, app reaches it at `http://bridge:8090`). Healthchecks use `127.0.0.1`, never `localhost` (deployment-host trap).
+- `deploy/docker-compose.yml` on the deployment host in its own directory (`~/devsnorte-admin-bot/`): services `app` (port `127.0.0.1:<free port>:4000`, volume for `DATABASE_PATH`, env from `.env`) and `bridge` (no published port; reaches `app` at `http://app:4000`, app reaches it at `http://bridge:8090`). Healthchecks use `127.0.0.1`, never `localhost` (the deployment host trap).
 - `deploy/README.md`: the steps below, written as a runbook.
 
 Runbook (do these with the user, one at a time):
-1. Create the Cloudflare Access application for `moderacao.example.com` (or the name the user picks) with the admins' emails **before** routing DNS. Then `cloudflared --config ~/.cloudflared/config.yml tunnel route dns --overwrite-dns example-tunnel <host>` and check the tunnel id in the output is the example-tunnel one; add the ingress rule, `tunnel ingress validate`, restart via the documented nsenter command.
+1. Create the Cloudflare Access application for `moderacao.example.com` (or the name the user picks) with the admins' emails **before** routing DNS. Then `cloudflared --config ~/.cloudflared/config.yml tunnel route dns --overwrite-dns <tunnel> <host>` and check the tunnel id in the output matches the selected tunnel; add the ingress rule, `tunnel ingress validate`, restart via the documented nsenter command.
 2. `docker compose run --rm bridge link` → user scans the QR with the **dedicated** number's phone (WhatsApp → Linked devices).
 3. `docker compose run --rm bridge groups` → user picks the Devs Norte group JID(s); confirm `bot_is_admin` is true; set `WATCH_GROUPS`.
 4. Start with `ENFORCEMENT=off`. Post in a **test group** (bot as admin, 2–3 people): a bet message, a political joke, a normal message → dashboard shows the right outcomes with "skipped" actions.
