@@ -5,7 +5,7 @@ defmodule DevsnorteAdminBotWeb.ReviewLive do
 
   @impl true
   def mount(_params, _session, socket),
-    do: {:ok, assign(socket, page_title: "Revisão", items: [])}
+    do: {:ok, assign(socket, page_title: "Revisão", items: [], appeals: [])}
 
   @impl true
   def handle_params(_params, _uri, socket), do: {:noreply, load(socket)}
@@ -24,6 +24,13 @@ defmodule DevsnorteAdminBotWeb.ReviewLive do
     {:noreply, finish(socket, result, "Mensagem descartada.")}
   end
 
+  def handle_event("decide", %{"id" => id, "decision" => decision}, socket)
+      when decision in ["void", "uphold"] do
+    result = Moderation.decide_appeal(id, decision, socket.assigns.admin_email)
+    message = if decision == "void", do: "Infração anulada.", else: "Infração mantida."
+    {:noreply, finish(socket, result, message)}
+  end
+
   defp finish(socket, result, success) do
     socket = load(socket)
 
@@ -35,7 +42,7 @@ defmodule DevsnorteAdminBotWeb.ReviewLive do
 
   defp load(socket) do
     socket
-    |> assign(items: Moderation.list_review())
+    |> assign(appeals: Moderation.list_appeals(), items: Moderation.list_review())
     |> assign(review_count: Moderation.review_count())
   end
 
@@ -53,9 +60,26 @@ defmodule DevsnorteAdminBotWeb.ReviewLive do
       enforcement={@enforcement}
       bridge={@bridge}
     >
-      <.page_heading title="Revisão" count={length(@items)} />
-      <p :if={@items == []} class="empty"><.icon name="review" /> Nada para revisar.</p>
+      <.page_heading title="Revisão" count={@review_count} />
+      <p :if={@items == [] and @appeals == []} class="empty"><.icon name="review" /> Nada para revisar.</p>
       <div class="review-list">
+        <article :for={item <- @appeals} id={"appeal-#{item.id}"} class="review-item">
+          <header class="record-head">
+            <.link class="author" navigate={~p"/members/#{item.member_id}"}>
+              <strong>{member_name(item.member)}</strong>
+            </.link>
+            <time datetime={DateTime.to_iso8601(item.appealed_at)}>{format_time(item.appealed_at)}</time>
+          </header>
+          <h2>Pedido de revisão</h2>
+          <p class="message-text evidence">{item.appeal}</p>
+          <strong>{category_label(item.category)} · {format_time(item.inserted_at)}</strong>
+          <p>{item.reason}</p>
+          <.evidence :if={item.message} message={item.message} />
+          <div class="actions">
+            <button class="btn" phx-click="decide" phx-value-id={item.id} phx-value-decision="uphold" data-confirm="Encerrar o pedido e manter a infração?">Manter infração</button>
+            <button class="btn btn-danger" phx-click="decide" phx-value-id={item.id} phx-value-decision="void" data-confirm="Anular a infração? Isso não desfaz uma remoção do grupo.">Anular infração</button>
+          </div>
+        </article>
         <article :for={item <- @items} id={"review-#{item.id}"} class="review-item">
           <header class="record-head">
             <.link class="author" navigate={~p"/members/#{item.member_id}"}>

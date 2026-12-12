@@ -17,6 +17,10 @@ defmodule DevsnorteAdminBot.Moderation.Infringement do
         :group_status
       ]
 
+    field :appeal, :string
+    field :appealed_at, :utc_datetime
+    field :upheld_at, :utc_datetime
+    field :upheld_by, :string
     field :reason, :string
     field :created_by, :string
     field :voided_at, :utc_datetime

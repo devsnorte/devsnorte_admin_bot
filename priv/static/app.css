@@ -287,3 +287,17 @@ time, .meta { font-size: .85rem; }
   .actions .btn { flex: none; }
   .actions { justify-content: flex-end; }
 }
+
+.portal { max-inline-size: 40rem; }
+main.portal { display: grid; gap: 1.25rem; padding-block: clamp(2rem, 7vw, 4rem); }
+.portal .review-item, main.portal form { display: grid; gap: .7rem; min-width: 0; }
+main.portal form { margin-top: .6rem; }
+.portal label, .portal summary { font-weight: 600; }
+.portal summary { color: var(--green); padding-block: .65rem; }
+.portal input, .portal textarea {
+  font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--muted);
+  border-radius: .5rem; padding: .75rem; width: 100%; min-width: 0; resize: vertical;
+}
+.portal input { letter-spacing: .08em; text-transform: uppercase; }
+main.portal .btn { background: var(--mast); color: var(--mast-ink); min-height: 3rem; }
+main.portal .btn:hover { background: #205a43; }

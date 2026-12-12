@@ -276,6 +276,10 @@ func runServe(ctx context.Context) error {
 		mediaMessages: make(chan *events.Message, 16),
 	}
 	var workers sync.WaitGroup
+	if url := strings.TrimSpace(os.Getenv("PORTAL_URL")); url != "" {
+		b.portal = make(chan *events.Message, 16)
+		workers.Go(func() { b.servePortal(client, url) })
+	}
 	workers.Go(func() { b.forwardMessages(b.messages) })
 	workers.Go(func() { b.forwardMessages(b.mediaMessages) })
 	defer func() {
@@ -341,6 +345,7 @@ func reportWatchedGroups(ctx context.Context, client *whatsmeow.Client, watch ma
 }
 
 type bridge struct {
+	portal                  chan *events.Message
 	messages, mediaMessages chan *events.Message
 	watch                   map[types.JID]bool
 	fwd                     *forwarder
@@ -374,6 +379,14 @@ func (b *bridge) handleEvent(evt any) {
 }
 
 func (b *bridge) handleMessage(e *events.Message) {
+	if b.portal != nil && portalCommand(e) {
+		select {
+		case b.portal <- e:
+		default:
+			log.Print("portal: queue full")
+		}
+		return
+	}
 	if !e.Info.IsGroup || !b.watch[e.Info.Chat] || e.Info.IsFromMe {
 		return
 	}

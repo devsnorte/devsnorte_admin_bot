@@ -15,6 +15,14 @@ Abra [localhost:4000](http://localhost:4000). O painel local funciona sem conect
 
 Para receber mensagens, configure a [integração com WhatsApp](bridge/README.md) e as variáveis de [ambiente](.env.example). Comece com `ENFORCEMENT=off` em um grupo de teste. A simulação ainda pode enviar conteúdo aos provedores de IA e gerar custos.
 
+## Minhas infrações
+
+Envie `/infracoes` no privado do bot e abra o endereço que ele enviar. Cole o código de uso único em `/infracoes` dentro de cinco minutos. A sessão dura 30 minutos e pode ser encerrada em **Sair**.
+
+A página mostra as infrações vinculadas aos identificadores da conta no WhatsApp. Em **Solicitar revisão**, explique o contexto e envie o pedido. Cada infração aceita um pedido. Acompanhe a decisão voltando à página. Os admins podem manter ou anular a infração em **Revisão**. A anulação não recoloca ninguém no grupo.
+
+Consulte a [configuração do portal](deploy/README.md#portal-do-membro) para habilitar o comando.
+
 ## Como uma mensagem é moderada
 
 1. A integração em Go envia a mensagem ao Phoenix. [Moderation](lib/devsnorte_admin_bot/moderation.ex) registra a entrega no SQLite, verifica sequências de figurinhas e agenda a classificação no Oban.

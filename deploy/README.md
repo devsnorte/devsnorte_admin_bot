@@ -167,3 +167,11 @@ From the test account, post the bet message. Success: the message is deleted and
   Migrations run on app boot. Verify with `docker compose ps` and `curl -fsS http://127.0.0.1:8097/healthz`.
 - **Rollback:** `git checkout <previous-sha>`, `cd deploy && docker compose build && docker compose up -d`. Migrations are not reversed automatically; if the bad release added one, restore the pre-update `app-data` backup first (take one before every update).
 - **Emergency stop of enforcement:** set `ENFORCEMENT=off` in `.env`, `docker compose up -d app`. To stop everything: `docker compose stop`.
+
+## Portal do membro
+
+1. Aplique a migração com a nova versão do Phoenix antes de atualizar a bridge.
+2. No Cloudflare Access, mantenha a proteção do painel e configure exceções públicas apenas para `/infracoes`, `/infracoes/*`, `/app.css`, a versão com digest `/app-*.css` e a fonte Work Sans em `/fonts/`. A página usa formulários HTTP e dispensa acesso a `/live`, `/vendor`, `/media` e `/bridge`. Não armazene as páginas do portal em cache.
+3. Opcionalmente, configure `BOT_PHONE` no Phoenix com DDI, DDD e número do bot, só dígitos. Isso habilita o link para abrir a conversa.
+4. Defina `PORTAL_URL=https://<host>/infracoes` na bridge e reinicie o serviço para ativar o comando privado. Sem essa variável, a bridge ignora o comando.
+5. Em uma janela privada, confira se o formulário abre sem login de admin e se `/review` ainda exige Cloudflare Access. Envie `/infracoes` no privado do bot, entre com o código e confira o histórico. O comando responde mesmo com a moderação em simulação.

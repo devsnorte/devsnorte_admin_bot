@@ -1,0 +1,116 @@
+defmodule DevsnorteAdminBotWeb.PortalTest do
+  use DevsnorteAdminBotWeb.ConnCase, async: false
+  import DevsnorteAdminBot.ModerationFixtures
+  import Phoenix.LiveViewTest
+  alias DevsnorteAdminBot.{Bridge, Moderation, Portal, Repo, Signature}
+
+  setup {Req.Test, :set_req_test_from_context}
+
+  @code "ABCD2345EFGH6789"
+  defp issue(owner) do
+    hash = Base.encode16(:crypto.hash(:sha256, @code), case: :lower)
+
+    body =
+      Jason.encode!(%{
+        kind: "portal_code",
+        jid: "123@s.whatsapp.net",
+        alternate: owner.jid,
+        code_hash: hash
+      })
+
+    ts = Integer.to_string(System.system_time(:second))
+    sig = Signature.sign("bridge_test_secret", ts, body)
+    conn = build_conn() |> put_req_header("content-type", "application/json")
+    assert post(conn, "/bridge/messages", body).status == 401
+    assert :error = Portal.redeem(@code)
+
+    assert conn
+           |> put_req_header("x-bridge-timestamp", ts)
+           |> put_req_header("x-bridge-signature", sig)
+           |> post("/bridge/messages", body)
+           |> response(200)
+  end
+
+  defp login(conn, owner) do
+    issue(owner)
+    conn = post(conn, "/infracoes/entrar", %{portal_code: @code})
+    assert redirected_to(conn) == "/infracoes"
+    assert :error = Portal.redeem(@code)
+    conn
+  end
+
+  test "public page, session isolation, expiry and logout", %{conn: conn} do
+    owner = member()
+    infringement(owner, %{reason: "minha ocorrência"})
+    other = infringement(member(%{phone: owner.phone}), %{reason: "outra ocorrência"})
+    page = get(conn, "/infracoes")
+    assert html_response(page, 200) =~ "Peça seu código"
+    refute page.resp_body =~ "minha ocorrência"
+    refute page.resp_body =~ "LiveSocket"
+    assert page.resp_body =~ "_csrf_token"
+    assert ["private, no-store"] = get_resp_header(page, "cache-control")
+    signed = login(conn, owner)
+    html = get(signed, "/infracoes") |> html_response(200)
+    assert html =~ "minha ocorrência"
+    refute html =~ "outra ocorrência"
+    refute html =~ "dev@localhost"
+    post(signed, "/infracoes/#{other.id}/revisao", %{appeal: "teste"})
+    assert Moderation.list_appeals() == []
+    post(signed, "/infracoes/sair", %{})
+    refute get(signed, "/infracoes").resp_body =~ "minha ocorrência"
+    issue(owner)
+    Repo.update_all("portal_grants", set: [expires_at: 0])
+    assert :error = Portal.redeem(@code)
+  end
+
+  test "expired sessions cannot appeal", %{conn: conn} do
+    owner = member()
+    signed = login(conn, owner)
+    assert get(signed, "/infracoes").resp_body =~ "Nenhuma infração"
+    item = infringement(owner)
+    Repo.update_all("portal_grants", set: [expires_at: 0])
+    post(signed, "/infracoes/#{item.id}/revisao", %{appeal: "expirou"})
+    assert Moderation.review_count() == 0
+    assert get(signed, "/infracoes").resp_body =~ "Peça seu código"
+  end
+
+  test "admin access remains separate from the public page", %{conn: conn} do
+    original = Application.fetch_env!(:devsnorte_admin_bot, :access)
+    on_exit(fn -> Application.put_env(:devsnorte_admin_bot, :access, original) end)
+    Application.put_env(:devsnorte_admin_bot, :access, Keyword.put(original, :mode, :cloudflare))
+    signed = login(conn, member())
+    assert get(signed, "/infracoes").status == 200
+    assert get(signed, "/review").status == 403
+    assert get(signed, "/media/test/0").status == 403
+  end
+
+  for {decision, result} <- [{"void", "Anulada"}, {"uphold", "Infração mantida"}] do
+    test "appeal to admin decision #{decision}", %{conn: conn} do
+      Req.Test.stub(Bridge, &Req.Test.json(&1, %{"connected" => true, "logged_in" => true}))
+      owner = member()
+      msg = message(owner)
+      item = infringement(owner, %{message_id: msg.id})
+      path = "/infracoes/#{item.id}/revisao"
+      post(conn, path, %{appeal: "sem login"})
+      signed = login(conn, owner)
+      post(signed, path, %{appeal: "  "})
+      assert Moderation.review_count() == 0
+      post(signed, path, %{appeal: "Tenho autorização"})
+      post(signed, path, %{appeal: "duplicado"})
+      assert Moderation.review_count() == 1
+      assert get(signed, "/infracoes").resp_body =~ "Em revisão"
+      {:ok, view, html} = live(build_conn(), "/review")
+      assert html =~ "Tenho autorização"
+      assert html =~ msg.text
+
+      view
+      |> element("#appeal-#{item.id} [phx-value-decision='#{unquote(decision)}']")
+      |> render_click()
+
+      assert Moderation.review_count() == 0
+      assert {:error, :not_in_review} = Moderation.decide_appeal(item.id, "void", "someone")
+      assert get(signed, "/infracoes").resp_body =~ unquote(result)
+      refute_enqueued(worker: DevsnorteAdminBot.Moderation.ActionWorker)
+    end
+  end
+end

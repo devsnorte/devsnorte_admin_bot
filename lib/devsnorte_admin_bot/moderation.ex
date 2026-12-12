@@ -494,7 +494,76 @@ defmodule DevsnorteAdminBot.Moderation do
     )
   end
 
-  def review_count, do: Repo.aggregate(from(m in Message, where: m.status == :review), :count)
+  defp owned_infringements(jids) do
+    members = from m in Member, where: m.jid in ^jids, select: m.id
+    from i in Infringement, where: i.member_id in subquery(members)
+  end
+
+  def member_history(jids) do
+    Repo.all(
+      from i in owned_infringements(jids),
+        order_by: [desc: i.inserted_at, desc: i.id],
+        select: map(i, [:id, :category, :inserted_at, :reason, :appeal, :voided_at, :upheld_at])
+    )
+  end
+
+  def request_review(jids, id, reason)
+      when is_binary(id) and byte_size(id) <= 19 and is_binary(reason) and
+             byte_size(reason) <= 4000 do
+    reason = String.trim(reason)
+
+    with {id, ""} when id > 0 and id <= 9_223_372_036_854_775_807 <- Integer.parse(id),
+         true <- String.valid?(reason) and String.length(reason) in 1..1000 do
+      query =
+        from i in owned_infringements(jids),
+          where: i.id == ^id and is_nil(i.voided_at) and is_nil(i.appeal)
+
+      update_review(query, appeal: reason, appealed_at: DateTime.utc_now(:second))
+    else
+      _ -> {:error, :invalid}
+    end
+  end
+
+  def request_review(_, _, _), do: {:error, :invalid}
+
+  defp pending_appeals do
+    from i in Infringement,
+      where: not is_nil(i.appeal) and is_nil(i.voided_at) and is_nil(i.upheld_at)
+  end
+
+  def list_appeals do
+    Repo.all(
+      from i in pending_appeals(), order_by: i.appealed_at, preload: [:member, message: :media]
+    )
+  end
+
+  def decide_appeal(id, decision, actor) when decision in ["void", "uphold"] do
+    now = DateTime.utc_now(:second)
+
+    fields =
+      case decision do
+        "void" -> [voided_at: now, voided_by: actor]
+        "uphold" -> [upheld_at: now, upheld_by: actor]
+      end
+
+    update_review(from(i in pending_appeals(), where: i.id == ^id), fields)
+  end
+
+  defp update_review(query, fields) do
+    case Repo.update_all(query, set: [{:updated_at, DateTime.utc_now(:second)} | fields]) do
+      {1, _} ->
+        broadcast_changed()
+        :ok
+
+      _ ->
+        {:error, :not_in_review}
+    end
+  end
+
+  def review_count do
+    Repo.aggregate(from(m in Message, where: m.status == :review), :count) +
+      Repo.aggregate(pending_appeals(), :count)
+  end
 
   def list_review do
     Repo.all(

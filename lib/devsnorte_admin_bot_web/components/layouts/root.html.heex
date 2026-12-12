@@ -6,18 +6,20 @@
     <meta name="csrf-token" content={get_csrf_token()} />
     <.live_title suffix=" · Devs Norte">{assigns[:page_title] || "Moderação"}</.live_title>
     <link phx-track-static rel="stylesheet" href={~p"/app.css"} />
-    <script src="/vendor/phoenix/phoenix.min.js">
-    </script>
-    <script src="/vendor/phoenix_html/phoenix_html.js">
-    </script>
-    <script src="/vendor/phoenix_live_view/phoenix_live_view.min.js">
-    </script>
-    <script>
-      let csrf = document.querySelector("meta[name='csrf-token']").getAttribute("content");
-      let liveSocket = new LiveView.LiveSocket("/live", Phoenix.Socket, {params: {_csrf_token: csrf}});
-      liveSocket.connect();
-      window.liveSocket = liveSocket;
-    </script>
+    <%= if !assigns[:portal] do %>
+      <script src="/vendor/phoenix/phoenix.min.js">
+      </script>
+      <script src="/vendor/phoenix_html/phoenix_html.js">
+      </script>
+      <script src="/vendor/phoenix_live_view/phoenix_live_view.min.js">
+      </script>
+      <script>
+        let csrf = document.querySelector("meta[name='csrf-token']").getAttribute("content");
+        let liveSocket = new LiveView.LiveSocket("/live", Phoenix.Socket, {params: {_csrf_token: csrf}});
+        liveSocket.connect();
+        window.liveSocket = liveSocket;
+      </script>
+    <% end %>
   </head>
   <body>
     {@inner_content}

@@ -72,6 +72,8 @@ config :devsnorte_admin_bot, :access,
   aud: nil,
   req_options: []
 
+config :phoenix, :filter_parameters, ["password", "portal_code", "appeal"]
+
 config :jev, model: "jev-1.14.0"
 
 # Import environment specific config. This must remain at the bottom

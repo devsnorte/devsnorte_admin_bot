@@ -30,7 +30,7 @@ defmodule DevsnorteAdminBotWeb.BridgePlug do
   defp handle(conn, raw) do
     if authentic?(conn, raw) do
       with {:ok, %{} = attrs} <- Jason.decode(raw),
-           {:ok, _new_or_duplicate} <- Moderation.ingest(attrs) do
+           {:ok, _new_or_duplicate} <- deliver(attrs) do
         conn |> send_resp(200, "") |> halt()
       else
         _invalid -> conn |> send_resp(422, "") |> halt()
@@ -39,6 +39,11 @@ defmodule DevsnorteAdminBotWeb.BridgePlug do
       conn |> send_resp(401, "") |> halt()
     end
   end
+
+  defp deliver(%{"kind" => "portal_code"} = attrs),
+    do: DevsnorteAdminBot.Portal.register(attrs)
+
+  defp deliver(attrs), do: Moderation.ingest(attrs)
 
   defp authentic?(conn, raw) do
     with [ts] <- get_req_header(conn, "x-bridge-timestamp"),

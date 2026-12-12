@@ -8,6 +8,9 @@ defmodule DevsnorteAdminBotWeb.Router do
     plug :put_root_layout, html: {DevsnorteAdminBotWeb.Layouts, :root}
     plug :protect_from_forgery
     plug :put_secure_browser_headers
+  end
+
+  pipeline :admin do
     plug DevsnorteAdminBotWeb.AccessAuth
   end
 
@@ -24,6 +27,15 @@ defmodule DevsnorteAdminBotWeb.Router do
 
   scope "/", DevsnorteAdminBotWeb do
     pipe_through :browser
+
+    get "/infracoes", PortalController, :index
+    post "/infracoes/entrar", PortalController, :login
+    post "/infracoes/sair", PortalController, :logout
+    post "/infracoes/:id/revisao", PortalController, :appeal
+  end
+
+  scope "/", DevsnorteAdminBotWeb do
+    pipe_through [:browser, :admin]
 
     live_session :admin,
       on_mount: [{DevsnorteAdminBotWeb.AccessAuth, :admin}, DevsnorteAdminBotWeb.Chrome] do
