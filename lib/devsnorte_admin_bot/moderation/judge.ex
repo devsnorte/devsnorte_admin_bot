@@ -81,6 +81,8 @@ defmodule DevsnorteAdminBot.Moderation.Judge do
         ]) :: {:ok, map()} | {:error, term()}
   def judge(text, images \\ [], context \\ []) do
     adapter = Map.fetch!(@providers, config()[:provider])
+    text = DevsnorteAdminBot.Privacy.Redactor.clean(text)
+    context = DevsnorteAdminBot.Privacy.Redactor.clean(context)
     user = context_block(context) <> "<mensagem>\n#{body(text)}\n</mensagem>"
 
     with {:ok, json} <- adapter.complete(@system, user, @schema, images),

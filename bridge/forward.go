@@ -19,6 +19,7 @@ const (
 
 // inboundMessage is the Bridge -> Phoenix payload.
 type inboundMessage struct {
+	SenderAlt     string  `json:"sender_alt,omitempty"`
 	ID            string  `json:"id"`
 	GroupJID      string  `json:"group_jid"`
 	SenderJID     string  `json:"sender_jid"`
@@ -100,7 +101,9 @@ func (f *forwarder) post(ctx context.Context, body []byte) (int, error) {
 	ts := time.Now().Unix()
 	req.Header.Set("content-type", "application/json")
 	req.Header.Set(headerTimestamp, strconv.FormatInt(ts, 10))
-	req.Header.Set(headerSignature, sign(f.secret, ts, body))
+	nonce := newNonce()
+	req.Header.Set("X-Bridge-Nonce", nonce)
+	req.Header.Set(headerSignature, sign(f.secret, ts, signedBody(req.URL.Path, nonce, "", body)))
 	resp, err := f.http.Do(req)
 	if err != nil {
 		return 0, fmt.Errorf("transport: %w", err)

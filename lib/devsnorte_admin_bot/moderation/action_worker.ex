@@ -8,23 +8,59 @@ defmodule DevsnorteAdminBot.Moderation.ActionWorker do
   alias DevsnorteAdminBot.Bridge
   alias DevsnorteAdminBot.Moderation.{Action, Member, Policy, StickerSpam, StrikeWarnings}
   alias DevsnorteAdminBot.Repo
+  import Ecto.Query, only: [from: 2]
   alias Ecto.Multi
+  alias DevsnorteAdminBot.{Audit, Enforcement.Eligibility, Identity.Membership}
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"action_id" => id}} = job) do
-    action = Repo.get!(Action, id)
+    {:ok, result} =
+      Repo.transaction(
+        fn ->
+          action = Repo.get!(Action, id)
 
-    cond do
-      action.status != :pending -> :ok
-      not enforce?(Policy.enforcement(), action) -> set_status(action, :skipped)
-      true -> enforce(action, job)
+          stale =
+            action.status == :executing and
+              DateTime.diff(DateTime.utc_now(), action.updated_at) > 120
+
+          cond do
+            action.status == :executing and not stale ->
+              {:snooze, 125}
+
+            action.status != :pending and not stale ->
+              :ok
+
+            not Eligibility.valid?(action) ->
+              set_status(action, :cancelled)
+
+            not enforce?(Policy.enforcement(), action) ->
+              set_status(action, :skipped)
+
+            true ->
+              {1, _} =
+                Repo.update_all(from(a in Action, where: a.id == ^action.id),
+                  set: [status: :executing, updated_at: DateTime.utc_now(:second)]
+                )
+
+              {:send, %{action | status: :executing}}
+          end
+        end,
+        mode: :immediate
+      )
+
+    case result do
+      {:send, action} -> enforce(action, job)
+      other -> other
     end
   end
 
   defp enforce(action, job) do
     member = Repo.get!(Member, action.member_id)
 
-    case call_bridge(action, member) do
+    case if(Eligibility.valid?(action), do: call_bridge(action, member), else: :cancelled) do
+      :cancelled ->
+        set_status(action, :cancelled)
+
       :ok ->
         complete(action, member)
 
@@ -37,8 +73,16 @@ defmodule DevsnorteAdminBot.Moderation.ActionWorker do
     end
   end
 
-  defp call_bridge(%Action{kind: :delete_message} = action, member),
-    do: Bridge.delete_message(action.group_jid, member.jid, action.message_id)
+  defp call_bridge(%Action{kind: :delete_message} = action, member) do
+    message = Repo.get!(DevsnorteAdminBot.Moderation.Message, action.message_id)
+
+    Bridge.delete_message(
+      action.group_jid,
+      message.sender_jid || member.jid,
+      action.message_id,
+      action.id
+    )
+  end
 
   defp call_bridge(%Action{kind: :warn_stickers} = action, member),
     do:
@@ -46,17 +90,26 @@ defmodule DevsnorteAdminBot.Moderation.ActionWorker do
         action.group_jid,
         member.jid,
         "stickers-" <> action.message_id,
-        StickerSpam.text()
+        StickerSpam.text(),
+        action.id
       )
 
   defp call_bridge(%Action{kind: :warn_member} = action, member),
-    do: Bridge.warn_member(action.group_jid, member.jid, action.message_id, StrikeWarnings.text())
+    do:
+      Bridge.warn_member(
+        action.group_jid,
+        member.jid,
+        action.message_id,
+        StrikeWarnings.text(),
+        action.id
+      )
 
   defp call_bridge(%Action{kind: :remove_member} = action, member),
-    do: Bridge.remove_member(action.group_jid, member.jid)
+    do: Bridge.remove_member(action.group_jid, member.jid, action.id)
 
   defp complete(%Action{kind: :remove_member} = action, member) do
     Multi.new()
+    |> Multi.run(:membership, fn _, _ -> Membership.remove(action) end)
     |> Multi.update(:action, Ecto.Changeset.change(action, status: :done))
     |> Multi.update(
       :member,
@@ -72,11 +125,23 @@ defmodule DevsnorteAdminBot.Moderation.ActionWorker do
   defp complete(action, _member), do: set_status(action, :done)
 
   defp fail(action, %Oban.Job{attempt: attempt, max_attempts: max}, reason) when attempt >= max,
-    do: set_status(action, :failed, error: inspect(reason))
+    do: set_status(action, :failed, error: safe_error(reason))
 
-  defp fail(_action, _job, reason), do: {:error, reason}
+  defp fail(action, _job, reason) do
+    if Eligibility.valid?(action) do
+      set_status(action, :pending)
+      {:error, safe_error(reason)}
+    else
+      set_status(action, :cancelled)
+    end
+  end
+
+  defp safe_error({:http, status, _}), do: "HTTP #{status}"
+  defp safe_error(_), do: "Bridge indisponível"
 
   defp set_status(action, status, extra \\ []) do
+    if status == :cancelled, do: Audit.record("system", "action.cancelled", action.id)
+
     with {:ok, _action} <-
            action |> Ecto.Changeset.change([status: status] ++ extra) |> Repo.update(),
          do: broadcast()

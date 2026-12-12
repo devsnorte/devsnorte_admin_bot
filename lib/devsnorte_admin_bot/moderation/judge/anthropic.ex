@@ -18,7 +18,12 @@ defmodule DevsnorteAdminBot.Moderation.Judge.Anthropic do
 
     case Req.post(req(settings), url: "/v1/messages", json: body) do
       {:ok,
-       %Req.Response{status: 200, body: %{"stop_reason" => "end_turn", "content" => content}}} ->
+       %Req.Response{
+         status: 200,
+         body: %{"stop_reason" => "end_turn", "content" => content} = response
+       }} ->
+        DevsnorteAdminBot.Operations.track(:anthropic, response)
+
         case Enum.find(content, &(&1["type"] == "text")) do
           %{"text" => json} -> {:ok, json}
           nil -> {:error, :no_text_block}

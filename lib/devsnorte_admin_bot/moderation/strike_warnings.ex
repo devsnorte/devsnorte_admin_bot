@@ -63,8 +63,17 @@ defmodule DevsnorteAdminBot.Moderation.StrikeWarnings do
 
     removals =
       from a in Action,
-        where: a.kind == :remove_member and a.status == :pending,
+        where:
+          a.group_jid == ^group and a.kind == :remove_member and
+            a.status in [:pending, :executing],
         select: a.member_id
+
+    removed =
+      from ms in "memberships",
+        where: ms.group_jid == ^group and not is_nil(ms.removed_at),
+        select: ms.member_id
+
+    tracked = from ms in "memberships", select: ms.member_id
 
     active =
       from i in Infringement,
@@ -73,7 +82,9 @@ defmodule DevsnorteAdminBot.Moderation.StrikeWarnings do
         join: member in Member,
         on: member.id == i.member_id,
         where: m.group_jid == ^group and is_nil(i.voided_at) and i.inserted_at >= ^cutoff,
-        where: member.status == :active and member.id not in subquery(removals)
+        where:
+          (member.status == :active or member.id in subquery(tracked)) and
+            member.id not in subquery(removed) and member.id not in subquery(removals)
 
     active = if member_id, do: where(active, [i], i.member_id == ^member_id), else: active
 
@@ -93,6 +104,9 @@ defmodule DevsnorteAdminBot.Moderation.StrikeWarnings do
 
     attrs = %{
       kind: :warn_member,
+      source: :verdict,
+      infringement_id:
+        Repo.one!(from i in Infringement, where: i.message_id == ^message_id, select: i.id),
       status: :pending,
       group_jid: group,
       member_id: member_id,

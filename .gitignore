@@ -61,3 +61,5 @@ devsnorte_admin_bot-*.tar
 
 # turbo-search local index metadata
 /.claude/turbo-search.json
+
+/deploy/credentials

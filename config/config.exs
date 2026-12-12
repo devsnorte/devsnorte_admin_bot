@@ -45,7 +45,12 @@ config :devsnorte_admin_bot, :ranking_hour, ranking_hour
 
 if config_env() == :prod do
   config :devsnorte_admin_bot, Oban,
-    cron: [crontab: [{"*/5 #{ranking_hour + 3}-14 * * *", DevsnorteAdminBot.DailyRanking}]]
+    cron: [
+      crontab: [
+        {"*/5 * * * *", DevsnorteAdminBot.Operations},
+        {"*/5 #{ranking_hour + 3}-14 * * *", DevsnorteAdminBot.DailyRanking}
+      ]
+    ]
 end
 
 config :devsnorte_admin_bot, :moderation,

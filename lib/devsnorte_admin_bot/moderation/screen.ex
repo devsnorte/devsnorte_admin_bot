@@ -36,7 +36,8 @@ defmodule DevsnorteAdminBot.Moderation.Screen do
   @nouls [:bet, :piracy, :political, :conduct, :sales]
 
   def screen(text) do
-    Jev.HTTP.post(%{message: %{text: text}}, @questions)
+    DevsnorteAdminBot.Operations.track(:jev, %{})
+    Jev.HTTP.post(%{message: %{text: DevsnorteAdminBot.Privacy.Redactor.clean(text)}}, @questions)
   end
 
   @doc "True when the judge must confirm: a non-ok category or any rule above the threshold.

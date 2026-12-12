@@ -58,7 +58,7 @@ defmodule DevsnorteAdminBotWeb.MemberLive do
               <span>{@member.phone || "Sem telefone"}</span><.status_badge status={@member.status} />
             </div>
           </div>
-          <details :if={@member.status != :removed} id="manage-member" class="manage">
+          <details :if={@role==:admin and @member.status != :removed} id="manage-member" class="manage">
             <summary class="btn"><.icon name="settings" /> Gerenciar</summary>
             <button
               type="button"

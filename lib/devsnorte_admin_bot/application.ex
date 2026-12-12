@@ -9,6 +9,7 @@ defmodule DevsnorteAdminBot.Application do
   def start(_type, _args) do
     children = [
       DevsnorteAdminBotWeb.Telemetry,
+      DevsnorteAdminBotWeb.Throttle,
       DevsnorteAdminBot.Repo,
       {Ecto.Migrator,
        repos: Application.fetch_env!(:devsnorte_admin_bot, :ecto_repos), skip: skip_migrations?()},

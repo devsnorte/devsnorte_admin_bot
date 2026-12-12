@@ -13,6 +13,7 @@ defmodule DevsnorteAdminBotWeb.PortalHTML do
         </div>
         <.form :if={@items} for={%{}} action={~p"/infracoes/sair"}>
           <button class="btn">Sair</button>
+          <button class="btn" name="all" value="true">Sair de todos</button>
         </.form>
       </div>
     </header>
@@ -29,9 +30,10 @@ defmodule DevsnorteAdminBotWeb.PortalHTML do
             <span class="badge">{status(item)}</span>
           </header>
           <time datetime={DateTime.to_iso8601(item.inserted_at)}>{format_time(item.inserted_at)} UTC</time>
-          <p>{item.reason}</p>
+          <p>{item.public_reason}</p>
           <p :if={item.appeal} class="evidence"><strong>Seu pedido</strong><br />{item.appeal}</p>
-          <details :if={!item.appeal && !item.voided_at}>
+          <p :if={item.response && !item.voided_at}>{item.response}</p>
+          <details :if={!item.requested && !item.voided_at}>
             <summary>Solicitar revisão</summary>
             <.form for={%{}} action={~p"/infracoes/#{item.id}/revisao"}>
               <label for={"appeal-#{item.id}"}>O que os admins devem levar em conta?</label>
@@ -40,6 +42,7 @@ defmodule DevsnorteAdminBotWeb.PortalHTML do
             </.form>
           </details>
         </article>
+        <.link :if={@cursor} href={~p"/infracoes?#{[antes: @cursor]}"}>Infrações anteriores</.link>
       <% else %>
         <p>Confirme seu WhatsApp para consultar o histórico e pedir uma revisão aos admins.</p>
         <section class="review-item">

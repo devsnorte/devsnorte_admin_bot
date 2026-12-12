@@ -59,7 +59,8 @@ defmodule DevsnorteAdminBot.Moderation.StickerSpam do
         from a in Action,
           where: a.group_jid == ^message.group_jid and a.member_id == ^message.member_id,
           where: a.kind == :warn_stickers,
-          where: a.status == :pending or (a.status == :done and a.updated_at > ^cutoff),
+          where:
+            a.status in [:pending, :executing] or (a.status == :done and a.updated_at > ^cutoff),
           order_by: [desc: a.id],
           limit: 1
       )
@@ -68,7 +69,7 @@ defmodule DevsnorteAdminBot.Moderation.StickerSpam do
       nil ->
         :warn_stickers
 
-      %{status: :pending} ->
+      %{status: status} when status in [:pending, :executing] ->
         nil
 
       %{updated_at: delivered} ->

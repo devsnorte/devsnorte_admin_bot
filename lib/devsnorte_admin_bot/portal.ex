@@ -12,15 +12,27 @@ defmodule DevsnorteAdminBot.Portal do
 
     if hash =~ ~r/\A[0-9a-f]{64}\z/ and jid =~ @jid and
          (is_nil(alt) or (is_binary(alt) and alt =~ @jid)) do
-      Repo.delete_all(from g in "portal_grants", where: g.expires_at <= ^now)
+      ids = Enum.reject([jid, alt], &is_nil/1)
 
-      Repo.insert_all(
-        "portal_grants",
-        [%{code_hash: hash, jid: jid, alternate: alt, expires_at: now + 300}],
-        on_conflict: :nothing
+      Repo.transaction(
+        fn ->
+          Repo.delete_all(
+            from g in "portal_grants",
+              where:
+                g.expires_at <= ^now or
+                  (is_nil(g.session_hash) and (g.jid in ^ids or g.alternate in ^ids))
+          )
+
+          Repo.insert_all(
+            "portal_grants",
+            [%{code_hash: hash, jid: jid, alternate: alt, expires_at: now + 300}],
+            on_conflict: :nothing
+          )
+
+          :registered
+        end,
+        mode: :immediate
       )
-
-      {:ok, :registered}
     else
       :error
     end
@@ -65,6 +77,11 @@ defmodule DevsnorteAdminBot.Portal do
   end
 
   def logout(_), do: :ok
+
+  def logout_all(token) do
+    ids = identities(token)
+    Repo.delete_all(from g in "portal_grants", where: g.jid in ^ids or g.alternate in ^ids)
+  end
 
   defp digest(value), do: Base.encode16(:crypto.hash(:sha256, value), case: :lower)
 end

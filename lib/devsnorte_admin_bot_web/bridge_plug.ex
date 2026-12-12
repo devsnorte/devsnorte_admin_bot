@@ -48,11 +48,34 @@ defmodule DevsnorteAdminBotWeb.BridgePlug do
   defp authentic?(conn, raw) do
     with [ts] <- get_req_header(conn, "x-bridge-timestamp"),
          [sig] <- get_req_header(conn, "x-bridge-signature") do
-      Signature.valid?(secret(), ts, raw, sig)
+      config = Application.fetch_env!(:devsnorte_admin_bot, :bridge)
+
+      if config[:version] == 2 do
+        with true <- conn.scheme == :https and conn.port == config[:port],
+             [nonce] <- get_req_header(conn, "x-bridge-nonce"),
+             true <- nonce =~ ~r/\A[a-f0-9]{32}\z/,
+             envelope = Signature.envelope("/bridge/messages", nonce, "", raw),
+             true <-
+               Enum.any?(
+                 [config[:ingest_key], config[:previous_ingest]],
+                 &Signature.valid?(&1, ts, envelope, sig)
+               ) do
+          match?(
+            {1, _},
+            DevsnorteAdminBot.Repo.insert_all(
+              "bridge_receipts",
+              [%{nonce: nonce, expires_at: System.system_time(:second) + 601}],
+              on_conflict: :nothing
+            )
+          )
+        else
+          _ -> false
+        end
+      else
+        Signature.valid?(config[:secret], ts, raw, sig)
+      end
     else
       _ -> false
     end
   end
-
-  defp secret, do: Application.fetch_env!(:devsnorte_admin_bot, :bridge)[:secret]
 end

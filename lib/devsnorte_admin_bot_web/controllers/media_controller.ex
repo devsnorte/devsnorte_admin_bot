@@ -5,7 +5,8 @@ defmodule DevsnorteAdminBotWeb.MediaController do
   alias DevsnorteAdminBot.Moderation
 
   def show(conn, %{"message_id" => message_id, "position" => position}) do
-    with {pos, ""} <- Integer.parse(position),
+    with true <- DevsnorteAdminBot.Roles.allowed?(conn.assigns.admin_email, :review),
+         {pos, ""} <- Integer.parse(position),
          {mime, data} <- Moderation.get_media(message_id, pos) do
       conn
       |> put_resp_content_type(mime, nil)

@@ -1,3 +1,17 @@
+## Segurança e operação
+
+Gere os certificados em um diretório novo fora do repositório com `deploy/bridge-credentials.sh "$HOME/devsnorte-tls"` (OpenSSL 3+). No Oak, importe `shared.env` nos dois serviços, `app.env` apenas no Phoenix e `bridge.env` apenas na bridge. Mantenha a chave da CA no Mac. Renove os certificados antes de 365 dias. Para migrar de HTTP, pare a bridge, substitua o Phoenix e então a bridge. Nunca monte o mesmo volume em duas máquinas ativas.
+
+Para rodar uma chave HMAC de cada vez, configure a antiga como `BRIDGE_PREVIOUS_INGEST_KEY` no Phoenix ou `BRIDGE_PREVIOUS_COMMAND_KEY` na bridge. Publique o receptor com a nova chave e a anterior, atualize o emissor e remova a anterior depois de verificar as entregas. Nunca reutilize chaves entre direções.
+
+Cloudflare Access controla a entrada. Quem passa pela política recebe administração por padrão. Configure exceções por e-mail em listas separadas por vírgulas. `ACCESS_READERS` permite apenas indicadores e tem prioridade. `ACCESS_MODERATORS` permite revisar sem banir manualmente ou reenviar ações. Antes de ampliar a política do Access, publique as exceções. Configure `PORTAL_PROXY_IP` apenas para um proxy confiável que substitui o cabeçalho CF-Connecting-IP.
+
+Em `/operations`, confira a simulação de retenção, falhas e quarentena. Casos em aberto ficam protegidos. O processo periódico limpa credenciais vencidas e nonces. Não há expurgo automático do histórico. Para estimativas de custo, informe as tarifas `OPENAI_INPUT_USD_PER_MILLION`, `OPENAI_OUTPUT_USD_PER_MILLION` ou as equivalentes com prefixo `ANTHROPIC`. Revise manualmente ações sem confirmação e alertas de reparação antes de repetir qualquer efeito no WhatsApp.
+
+O timer `devsnorte-backup.timer` cria cópias age dos volumes no Oak às 03h30 UTC. O arquivo contém imagens de discos ativos. Verifique a restauração de cada cópia necessária com SQLite quick_check, incluindo os arquivos WAL. A chave de recuperação fica fora do Oak. Nunca versionar diretórios de credenciais.
+
+Para baixar o backup pelo Mac, defina `OAK_SSH_HOST` no ambiente privado que executa `deploy/pull-backup-mac.sh`.
+
 # Deploy on Oak
 
 The Oak deployment runs Phoenix (`devsnorte-admin-bot`) and the WhatsApp bridge (`devsnorte-wa`) on the private Oak network. The `data` and `session` volumes hold the moderation history and the linked device. Open `/activity` on your dashboard host through Cloudflare Access to follow deletions. Oak uses `ENFORCEMENT=group_rules` for the configured `LIVE_GROUP_JID` only. This enables real deletions, private warnings and removals. Keep `group_media` for the limited rollout with no removals. Deploy Phoenix before the bridge so it understands the new message kinds.
@@ -11,7 +25,7 @@ The weekly leaderboard at `/ranking` is available to signed-in admins. It ranks 
 
 At 08:00 Belém time the bot posts yesterday’s five highest-scoring speakers in Devs Norte. Quiet days produce no post. A shorter list is sent when fewer than five people scored. After a morning outage, the scheduler checks every five minutes until noon. Each group and posting date has one saved announcement and one WhatsApp message ID for retries.
 
-Run the following from the project directory on the Oak host. For a new installation, create the two volumes once and store the secrets in Oak first. Protect the dashboard hostname with a Cloudflare Access self-hosted application and an email allow policy before routing DNS to Oak. Set `CF_ACCESS_AUD` to that application's audience tag. Set `PHX_HOST` and `CF_ACCESS_TEAM_DOMAIN` in Oak for your deployment. The app also needs `SECRET_KEY_BASE`, `BRIDGE_SECRET`, `TYPESAFE_API_KEY` and `OPENAI_API_KEY`. Set the app’s `LIVE_GROUP_JID` to the exact Devs Norte JID before rollout. An unset value disables both Devs Norte media rules. The bridge needs the same `BRIDGE_SECRET` and the comma-separated `WATCH_GROUPS`.
+Run the following from the project directory on the Oak host. For a new installation, create the two volumes once and store the secrets in Oak first. Protect the dashboard hostname with a Cloudflare Access self-hosted application and an email allow policy before routing DNS to Oak. Set `CF_ACCESS_AUD` to that application's audience tag. Set `PHX_HOST` and `CF_ACCESS_TEAM_DOMAIN` in Oak for your deployment. The app also needs `SECRET_KEY_BASE`, `TYPESAFE_API_KEY` and `OPENAI_API_KEY`. Set the app’s `LIVE_GROUP_JID` to the exact Devs Norte JID before rollout. An unset value disables both Devs Norte media rules. The bridge needs the comma-separated `WATCH_GROUPS`.
 
 ```sh
 export OAK_API=http://127.0.0.1:7000
@@ -25,7 +39,7 @@ oak deploy --remote
 curl -fsS "http://$(oak status devsnorte-admin-bot | awk '$2 == "running" {print $3; exit}'):4000/healthz"
 ```
 
-For first-time pairing, run `python3 deploy/link-oak.py` in an interactive terminal on the host. Scan the QR from **WhatsApp → Linked devices → Link a device** on the dedicated bot phone. The script restarts the bridge after pairing succeeds. Find its IP with `oak status devsnorte-wa`, then check `http://<bridge-ip>:8090/health` from the host. Both `connected` and `logged_in` should be true. The bot account needs admin rights in each watched group to delete messages.
+For first-time pairing, run `python3 deploy/link-oak.py` in an interactive terminal on the host. Scan the QR from **WhatsApp → Linked devices → Link a device** on the dedicated bot phone. The script restarts the bridge after pairing succeeds. Find its IP with `oak status devsnorte-wa`, then check the bridge in `/operations`. Both `connected` and `logged_in` should be true. The bot account needs admin rights in each watched group to delete messages.
 
 For updates, shut down the guest being replaced and confirm its machine has stopped before redeploying it with its existing volume. Oak can otherwise start two guests on the same SQLite volume during cutover. For the private-warning rollout, bring the updated bridge online before starting the updated Phoenix app. Its migration queues the one-time catch-up job. After a bridge rollout, `oak logs devsnorte-wa` reports the watched group name and `bot_admin` when WhatsApp connects.
 
@@ -52,7 +66,8 @@ git clone <repo-url> ~/devsnorte-admin-bot
 cd ~/devsnorte-admin-bot
 cd deploy
 cp .env.example .env && chmod 600 .env
-openssl rand -hex 32        # -> BRIDGE_SECRET
+./bridge-credentials.sh "$HOME/devsnorte-tls"
+ln -s "$HOME/devsnorte-tls" credentials
 openssl rand -base64 48     # -> SECRET_KEY_BASE
 $EDITOR .env                # set PHX_HOST, TYPESAFE_API_KEY, OPENAI_API_KEY (judge; see JUDGE_PROVIDER/JUDGE_MODEL); leave ENFORCEMENT=off, WATCH_GROUPS and CF_ACCESS_AUD empty for now
 ```
@@ -151,7 +166,7 @@ From the test account, post the bet message. Success: the message is deleted and
 ## Operations
 
 - **Logs:** `docker compose logs -f bridge`, `docker compose logs -f app`.
-- **Status:** `docker compose ps`; bridge liveness (from inside the network only): `docker compose exec app curl -fsS http://bridge:8090/health` returns `{"connected":true,"logged_in":true}`. `logged_in:false` means logged out.
+- **Status:** `docker compose ps`; bridge liveness (from inside the network only): `docker compose exec app sh -c 'echo "$BRIDGE_CA" | base64 -d | curl --cacert /dev/stdin -fsS https://bridge:8090/health'` returns `{"connected":true,"logged_in":true}`. `logged_in:false` means logged out.
 - **Re-link after logout** (phone removed the device, or ban recovery): `docker compose stop bridge && docker compose run --rm bridge link && docker compose up -d bridge`. If link claims already linked but `logged_in:false`, remove the session: `docker compose run --rm --entrypoint rm bridge /data/wa.db` and link again.
 - **Backups:** two volumes, `app-data` (moderation DB) and `bridge-data` (WhatsApp session; losing it only requires re-linking). Online SQLite backup of the app DB:
   ```bash

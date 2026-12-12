@@ -6,6 +6,11 @@ defmodule DevsnorteAdminBotWeb.PortalTest do
 
   setup {Req.Test, :set_req_test_from_context}
 
+  setup %{conn: conn} do
+    id = System.unique_integer([:positive])
+    {:ok, conn: %{conn | remote_ip: {127, 0, rem(div(id, 255), 255), rem(id, 255)}}}
+  end
+
   @code "ABCD2345EFGH6789"
   defp issue(owner) do
     hash = Base.encode16(:crypto.hash(:sha256, @code), case: :lower)
@@ -51,7 +56,8 @@ defmodule DevsnorteAdminBotWeb.PortalTest do
     assert ["private, no-store"] = get_resp_header(page, "cache-control")
     signed = login(conn, owner)
     html = get(signed, "/infracoes") |> html_response(200)
-    assert html =~ "minha ocorrência"
+    refute html =~ "minha ocorrência"
+    assert html =~ "Compartilhamento de conteúdo"
     refute html =~ "outra ocorrência"
     refute html =~ "dev@localhost"
     post(signed, "/infracoes/#{other.id}/revisao", %{appeal: "teste"})

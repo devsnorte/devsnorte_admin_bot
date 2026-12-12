@@ -21,6 +21,7 @@ config :devsnorte_admin_bot, DevsnorteAdminBotWeb.Endpoint,
   server: false
 
 # Print only warnings and errors during test
+config :devsnorte_admin_bot, :metering, false
 config :logger, level: :warning
 
 # Initialize plugs at runtime for faster test compilation

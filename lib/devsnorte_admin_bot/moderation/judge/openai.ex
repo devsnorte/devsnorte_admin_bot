@@ -9,6 +9,7 @@ defmodule DevsnorteAdminBot.Moderation.Judge.OpenAI do
     settings = Judge.settings(:openai)
 
     body = %{
+      store: false,
       model: settings[:model],
       instructions: system,
       input: input(user, images),
@@ -19,6 +20,7 @@ defmodule DevsnorteAdminBot.Moderation.Judge.OpenAI do
 
     case Req.post(req(settings), url: "/v1/responses", json: body) do
       {:ok, %Req.Response{status: 200, body: %{"status" => "completed"} = body}} ->
+        DevsnorteAdminBot.Operations.track(:openai, body)
         output_text(body["output"])
 
       {:ok, %Req.Response{status: 200, body: %{"status" => _} = body}} ->

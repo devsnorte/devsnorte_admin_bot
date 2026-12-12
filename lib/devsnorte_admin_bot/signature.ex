@@ -6,6 +6,8 @@ defmodule DevsnorteAdminBot.Signature do
 
   @tolerance_seconds 300
 
+  def envelope(path, nonce, key, body), do: "v2\nPOST\n#{path}\n#{nonce}\n#{key}\n" <> body
+
   def sign(secret, timestamp, body) do
     :crypto.mac(:hmac, :sha256, secret, [timestamp, ".", body]) |> Base.encode16(case: :lower)
   end

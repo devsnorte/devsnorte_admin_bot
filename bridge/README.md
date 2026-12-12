@@ -8,8 +8,9 @@ Transport-only sidecar between a WhatsApp group and the Phoenix moderation app. 
 
 | Var | Required | Default | Meaning |
 |---|---|---|---|
-| `PHOENIX_URL` | serve | | Base URL of Phoenix, e.g. `http://phoenix:4000` |
-| `BRIDGE_SECRET` | serve | | Shared HMAC secret (both directions), non-empty |
+| `PHOENIX_URL` | serve | | Base URL of Phoenix, e.g. `https://app:4443` |
+| `BRIDGE_INGEST_KEY`, `BRIDGE_COMMAND_KEY` | serve | | Distinct HMAC keys, at least 32 bytes each |
+| `BRIDGE_CA`, `BRIDGE_CERT`, `BRIDGE_KEY` | serve | | Base64 PEM from deploy/bridge-credentials.sh |
 | `PORTAL_URL` | no | disabled | Public HTTPS URL including `/infracoes`. Enables the private `/infracoes` command and one-time code reply. |
 | `WATCH_GROUPS` | serve | | Comma-separated group JIDs (`120363...@g.us`) |
 | `FFMPEG_PATH` | serve | `ffmpeg` | ffmpeg used to slice animated GIFs and WhatsApp GIFs (mp4) into up to 3 JPEG frames; without it those are forwarded without media. Animated WebP stickers do not need ffmpeg: they are decoded and composited in pure Go (`webpanim.go`; canvas ≤4096x4096, ≤300 frames) |
@@ -24,7 +25,7 @@ Transport-only sidecar between a WhatsApp group and the Phoenix moderation app. 
 
 ## Wire contract
 
-Signature: `hex(HMAC-SHA256(secret, "<unix_ts_seconds>.<raw_body>"))`, lowercase, in headers `x-bridge-timestamp` and `x-bridge-signature`. Receivers reject timestamps outside +-300s.
+Signature: `hex(HMAC-SHA256(secret, "<unix_ts_seconds>.v2\nPOST\n<path>\n<nonce>\n<idempotency_key>\n<raw_body>"))`, lowercase, in headers `x-bridge-timestamp` and `x-bridge-signature`. Use X-Bridge-Nonce and, for commands only, Idempotency-Key. Receivers reject timestamps outside +-300s.
 
 **Bridge -> Phoenix** `POST {PHOENIX_URL}/bridge/messages`:
 
@@ -40,14 +41,14 @@ Signature: `hex(HMAC-SHA256(secret, "<unix_ts_seconds>.<raw_body>"))`, lowercase
 - `sender_is_admin` is `true`/`false`, or **`null` (unknown)** when the group admin list could not be refreshed after expiry or invalidation. Phoenix should treat `null` as "needs human review", not as "not admin".
 - `edited` is always present. An edit is forwarded with the edited content under the **original** message id and `edited: true`. `edited_at` carries the protocol edit timestamp at millisecond precision when available. Phoenix ignores older edits. Edits whose original id cannot be found are logged and not forwarded.
 - One worker forwards ordinary events and one handles media. Their bounded queues apply backpressure when full.
-- Non-2xx and transport errors are retried with backoff 1s doubling to 60s, max 10 attempts, then logged as `LOST`. Every 4xx except 408 and 429 is permanent and dropped.
+- SQLite persists prepared group deliveries before POST. Failed deliveries retry up to ten times with backoff. Permanent errors enter quarantine. Check /operations before replaying.
 
 **Phoenix -> Bridge** (signed the same way, 64KB body limit):
 
 - `POST /actions/delete` `{"group_jid","sender_jid","message_id"}`
 - `POST /actions/remove` `{"group_jid","jid"}`
 
-Responses: 200 `{"ok":true}`, 400 unwatched group or bad JID, 401 bad signature or replayed signature, 405 wrong method, 413 too big, 502 WhatsApp call failed. A signature can be used once within the timestamp window (in-memory, lost on restart). JIDs are normalised (device part stripped) before use.
+Responses: 200 `{"ok":true}`, 400 unwatched group or bad JID, 401 bad signature or replayed signature, 405 wrong method, 413 too big, 502 WhatsApp call failed. A signature can be used once within the timestamp window (SQLite, persistent across restarts). JIDs are normalised (device part stripped) before use.
 
 **Delete is best-effort:** WhatsApp acknowledges a revoke even when the key matches nothing, so a 200 does not prove the message disappeared. Phoenix must pass back exactly the `sender_jid` it received from the bridge, otherwise the revoke silently matches nothing.
 

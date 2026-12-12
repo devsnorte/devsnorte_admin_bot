@@ -4,11 +4,11 @@ services:
     build:
       context: ..
       dockerfile: Dockerfile
-    env_file: .env
+    env_file: [.env, ./credentials/shared.env, ./credentials/app.env]
     environment:
       DATABASE_PATH: /data/devsnorte_admin_bot.db
       PHX_SERVER: "true"
-      BRIDGE_URL: http://bridge:8090
+      BRIDGE_URL: https://bridge:8090
     volumes:
       - app-data:/data
     # Loopback only: reachable through the Cloudflare tunnel, never straight from the LAN.
@@ -25,9 +25,11 @@ services:
 
   bridge:
     build: ../bridge
-    env_file: .env
+    env_file: [./credentials/shared.env, ./credentials/bridge.env]
     environment:
-      PHOENIX_URL: http://app:4000
+      WATCH_GROUPS: ${WATCH_GROUPS:-}
+      PORTAL_URL: ${PORTAL_URL:-}
+      PHOENIX_URL: https://app:4443
       LISTEN_ADDR: ":8090"
       DB_PATH: /data/wa.db
     volumes:

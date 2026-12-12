@@ -3,18 +3,44 @@ defmodule DevsnorteAdminBotWeb.PortalController do
   alias DevsnorteAdminBot.{Moderation, Portal}
 
   plug :no_store
-  defp no_store(conn, _), do: put_resp_header(conn, "cache-control", "private, no-store")
+  plug :limit when action in [:login, :appeal]
 
-  def index(conn, _) do
+  defp limit(conn, _) do
+    if DevsnorteAdminBotWeb.Throttle.allow?(conn),
+      do: conn,
+      else:
+        conn
+        |> put_resp_header("retry-after", "60")
+        |> send_resp(429, "Muitas tentativas. Aguarde um minuto.")
+        |> halt()
+  end
+
+  defp no_store(conn, _),
+    do:
+      conn
+      |> put_resp_header("cache-control", "private, no-store")
+      |> put_resp_header("referrer-policy", "no-referrer")
+      |> put_resp_header(
+        "content-security-policy",
+        "default-src 'none'; style-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+      )
+
+  def index(conn, params) do
     jids = Portal.identities(get_session(conn, :portal_token))
     phone = Application.get_env(:devsnorte_admin_bot, :bot_phone, "")
     whatsapp = if phone =~ ~r/\A[0-9]{8,15}\z/, do: "https://wa.me/#{phone}?text=%2Finfracoes"
 
+    {items, cursor} =
+      if jids == [],
+        do: {nil, nil},
+        else: DevsnorteAdminBot.Appeals.history(jids, params["antes"])
+
     render(conn, :index,
+      cursor: cursor,
       page_title: "Minhas infrações",
       portal: true,
       whatsapp: whatsapp,
-      items: if(jids != [], do: Moderation.member_history(jids))
+      items: items
     )
   end
 
@@ -34,7 +60,8 @@ defmodule DevsnorteAdminBotWeb.PortalController do
   end
 
   def logout(conn, _) do
-    Portal.logout(get_session(conn, :portal_token))
+    token = get_session(conn, :portal_token)
+    if conn.body_params["all"] == "true", do: Portal.logout_all(token), else: Portal.logout(token)
     conn |> delete_session(:portal_token) |> redirect(to: ~p"/infracoes")
   end
 

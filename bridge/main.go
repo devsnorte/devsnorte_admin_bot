@@ -236,12 +236,13 @@ func botIsAdmin(g *types.GroupInfo, own map[string]bool) bool {
 
 func runServe(ctx context.Context) error {
 	phoenixURL := strings.TrimRight(os.Getenv("PHOENIX_URL"), "/")
-	secret := os.Getenv("BRIDGE_SECRET")
+	secret := os.Getenv("BRIDGE_COMMAND_KEY")
+	inbound := os.Getenv("BRIDGE_INGEST_KEY")
 	if phoenixURL == "" {
 		return errors.New("PHOENIX_URL is required")
 	}
-	if secret == "" {
-		return errors.New("BRIDGE_SECRET is required")
+	if len(secret) < 32 || len(inbound) < 32 || secret == inbound || !strings.HasPrefix(phoenixURL, "https://") {
+		return errors.New("distinct BRIDGE_COMMAND_KEY, BRIDGE_INGEST_KEY and HTTPS PHOENIX_URL required")
 	}
 	watch, err := parseWatchGroups(os.Getenv("WATCH_GROUPS"))
 	if err != nil {
@@ -261,10 +262,16 @@ func runServe(ctx context.Context) error {
 		return err
 	}
 
+	store, err := openDelivery(envOr("DB_PATH", "/data/wa.db") + ".delivery.db")
+	if err != nil {
+		return err
+	}
+	defer store.Close()
 	workerCtx, cancelWorkers := context.WithCancel(ctx)
 	b := &bridge{
 		watch:  watch,
-		fwd:    newForwarder(phoenixURL, secret),
+		fwd:    newForwarder(phoenixURL, inbound),
+		store:  store,
 		admins: newAdminCache(client.GetGroupInfo),
 		pnForLID: func(ctx context.Context, lid types.JID) (types.JID, error) {
 			return client.Store.LIDs.GetPNForLID(ctx, lid)
@@ -275,7 +282,17 @@ func runServe(ctx context.Context) error {
 		messages:      make(chan *events.Message, 32),
 		mediaMessages: make(chan *events.Message, 16),
 	}
+	api := &apiServer{
+		secret: secret, previous: os.Getenv("BRIDGE_PREVIOUS_COMMAND_KEY"), store: store,
+		watch: watch, acts: waActions{client}, health: func() (bool, bool) { return client.IsConnected(), client.IsLoggedIn() }, now: time.Now,
+	}
+	srv := &http.Server{Addr: envOr("LISTEN_ADDR", ":8090"), Handler: api.routes(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 45 * time.Second}
+	if err := configureTLS(b.fwd, srv); err != nil {
+		cancelWorkers()
+		return err
+	}
 	var workers sync.WaitGroup
+	workers.Go(func() { store.run(workerCtx, b.fwd) })
 	if url := strings.TrimSpace(os.Getenv("PORTAL_URL")); url != "" {
 		b.portal = make(chan *events.Message, 16)
 		workers.Go(func() { b.servePortal(client, url) })
@@ -296,22 +313,8 @@ func runServe(ctx context.Context) error {
 		return err
 	}
 
-	api := &apiServer{
-		secret: secret,
-		watch:  watch,
-		acts:   waActions{client},
-		health: func() (bool, bool) { return client.IsConnected(), client.IsLoggedIn() },
-		now:    time.Now,
-
-		replays: newReplayCache(),
-	}
-	srv := &http.Server{
-		Addr:              envOr("LISTEN_ADDR", ":8090"),
-		Handler:           api.routes(),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
 	errCh := make(chan error, 1)
-	go func() { errCh <- srv.ListenAndServe() }()
+	go func() { errCh <- srv.ListenAndServeTLS("", "") }()
 	log.Printf("serving on %s, watching %d group(s)", srv.Addr, len(watch))
 
 	select {
@@ -345,6 +348,7 @@ func reportWatchedGroups(ctx context.Context, client *whatsmeow.Client, watch ma
 }
 
 type bridge struct {
+	store                   *deliveryStore
 	portal                  chan *events.Message
 	messages, mediaMessages chan *events.Message
 	watch                   map[types.JID]bool
@@ -422,7 +426,18 @@ func (b *bridge) forwardMessages(queue <-chan *events.Message) {
 				log.Printf("marshal %s: %v", msg.ID, err)
 				continue
 			}
-			b.fwd.send(b.ctx, msg.ID, body)
+			if b.store == nil {
+				b.fwd.send(b.ctx, msg.ID, body)
+				continue
+			}
+			for b.store.enqueue(body) != nil {
+				log.Print("outbox unavailable, retrying write")
+				select {
+				case <-b.ctx.Done():
+					return
+				case <-time.After(time.Second):
+				}
+			}
 		}
 	}
 }
@@ -455,7 +470,12 @@ func (b *bridge) build(ctx context.Context, e *events.Message) (msg inboundMessa
 	if !e.IsEdit && kind != "sound_sticker" && kind != "group_status" {
 		media = fetchMedia(ctx, id, content, b.download, b.slice)
 	}
+	var alternate string
+	if personal(e.Info.SenderAlt) && e.Info.SenderAlt.Server != e.Info.Sender.Server {
+		alternate = e.Info.SenderAlt.ToNonAD().String()
+	}
 	return inboundMessage{
+		SenderAlt:     alternate,
 		ID:            id,
 		GroupJID:      e.Info.Chat.String(),
 		SenderJID:     e.Info.Sender.ToNonAD().String(),

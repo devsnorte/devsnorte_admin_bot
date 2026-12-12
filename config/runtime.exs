@@ -30,6 +30,26 @@ if config_env() in [:test, :dev] do
 end
 
 # Secrets come from the environment (.env via direnv locally). Never commit them.
+prices = fn prefix ->
+  with {input, ""} <- Float.parse(System.get_env(prefix <> "_INPUT_USD_PER_MILLION", "")),
+       {output, ""} <- Float.parse(System.get_env(prefix <> "_OUTPUT_USD_PER_MILLION", "")),
+       do: {input, output}
+end
+
+config :devsnorte_admin_bot, :prices, openai: prices.("OPENAI"), anthropic: prices.("ANTHROPIC")
+
+emails = fn key ->
+  System.get_env(key, "")
+  |> String.downcase()
+  |> String.split(",", trim: true)
+  |> Enum.map(&String.trim/1)
+end
+
+config :devsnorte_admin_bot, :roles,
+  readers: emails.("ACCESS_READERS"),
+  moderators: emails.("ACCESS_MODERATORS")
+
+config :devsnorte_admin_bot, :trusted_proxy, System.get_env("PORTAL_PROXY_IP")
 config :devsnorte_admin_bot, :portal_host, System.get_env("PORTAL_HOST")
 config :devsnorte_admin_bot, :bot_phone, System.get_env("BOT_PHONE", "")
 
@@ -72,6 +92,40 @@ if config_env() != :test do
     secret: System.get_env("BRIDGE_SECRET")
 
   config :jev, api_key: System.get_env("TYPESAFE_API_KEY")
+end
+
+if config_env() == :prod or System.get_env("BRIDGE_COMMAND_KEY") do
+  ingest = System.fetch_env!("BRIDGE_INGEST_KEY")
+  command = System.fetch_env!("BRIDGE_COMMAND_KEY")
+  url = System.fetch_env!("BRIDGE_URL")
+
+  if byte_size(ingest) < 32 or byte_size(command) < 32 or ingest == command or
+       URI.parse(url).scheme != "https", do: raise("Distinct bridge keys and HTTPS are required")
+
+  pem = fn name ->
+    [entry] = System.fetch_env!(name) |> Base.decode64!() |> :public_key.pem_decode()
+    entry
+  end
+
+  {:Certificate, ca, _} = pem.("BRIDGE_CA")
+  {:Certificate, cert, _} = pem.("PHOENIX_INTERNAL_CERT")
+  {type, key, _} = pem.("PHOENIX_INTERNAL_KEY")
+
+  config :devsnorte_admin_bot, :bridge,
+    version: 2,
+    url: url,
+    secret: command,
+    ingest_key: ingest,
+    previous_ingest: System.get_env("BRIDGE_PREVIOUS_INGEST_KEY"),
+    port: 4443,
+    req_options: [connect_options: [transport_opts: [cacerts: [ca], verify: :verify_peer]]]
+
+  config :devsnorte_admin_bot, DevsnorteAdminBotWeb.Endpoint,
+    https: [
+      port: 4443,
+      ip: {0, 0, 0, 0},
+      thousand_island_options: [transport_options: [cert: cert, key: {type, key}]]
+    ]
 end
 
 if config_env() == :prod do

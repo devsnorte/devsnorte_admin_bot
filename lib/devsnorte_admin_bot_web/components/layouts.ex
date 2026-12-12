@@ -6,7 +6,10 @@ defmodule DevsnorteAdminBotWeb.Layouts do
 
   import DevsnorteAdminBotWeb.Components, only: [icon: 1]
 
-  attr :section, :atom, required: true, values: [:members, :review, :activity, :ranking]
+  attr :section, :atom,
+    required: true,
+    values: [:members, :review, :activity, :ranking, :operations]
+
   attr :flash, :map, required: true
   attr :admin_email, :string, required: true
   attr :review_count, :integer, required: true
@@ -23,7 +26,7 @@ defmodule DevsnorteAdminBotWeb.Layouts do
           <span class="north-mark" aria-hidden="true"></span>
           <div><strong>Devs Norte</strong><span>Moderação</span></div>
         </div>
-        <nav class="primary-nav" aria-label="Navegação principal">
+        <nav :if={DevsnorteAdminBot.Roles.role(@admin_email) != :reader} class="primary-nav" aria-label="Navegação principal">
           <.link navigate={~p"/"} aria-current={if @section == :members, do: "page"}>
             <.icon name="members" /> Membros
           </.link>
@@ -40,7 +43,7 @@ defmodule DevsnorteAdminBotWeb.Layouts do
         </nav>
         <details class="account">
           <summary aria-label="Conta de administrador"><.icon name="account" /></summary>
-          <div><strong>Conta de administrador</strong><span>{@admin_email}</span></div>
+          <div><strong>Conta de administrador</strong><span>{@admin_email}</span><.link navigate={~p"/operations"}>Operação</.link></div>
         </details>
       </div>
     </header>
@@ -71,8 +74,11 @@ defmodule DevsnorteAdminBotWeb.Layouts do
 
   attr :bridge, Phoenix.LiveView.AsyncResult, required: true
 
-  defp bridge_banner(%{bridge: %{ok?: true, result: {:ok, %{"logged_in" => true}}}} = assigns),
-    do: ~H""
+  defp bridge_banner(
+         %{bridge: %{ok?: true, result: {:ok, %{"logged_in" => true, "connected" => true}}}} =
+           assigns
+       ),
+       do: ~H""
 
   defp bridge_banner(%{bridge: %{ok?: true, result: {:ok, _health}}} = assigns) do
     ~H"""

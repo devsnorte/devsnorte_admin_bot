@@ -4,7 +4,7 @@ app = "devsnorte-wa"
 dockerfile = "Dockerfile"
 
 [env]
-PHOENIX_URL = "http://devsnorte-admin-bot.internal:4000"
+PHOENIX_URL = "https://devsnorte-admin-bot.internal:4443"
 DB_PATH = "/data/wa.db"
 WAIT_FOR_LINK = "true"
 

@@ -133,6 +133,8 @@ defmodule DevsnorteAdminBotWeb.Components do
 
   defp status_label(:active), do: "ativo"
   defp status_label(:removed), do: "removido"
+  defp status_label(:executing), do: "em execução"
+  defp status_label(:cancelled), do: "cancelada"
   defp status_label(:pending), do: "pendente"
   defp status_label(:done), do: "feito"
   defp status_label(:skipped), do: "ignorado"
@@ -174,6 +176,7 @@ defmodule DevsnorteAdminBotWeb.Components do
   def format_time(%DateTime{} = at), do: Calendar.strftime(at, "%d/%m/%Y %H:%M")
 
   @doc "Portuguese flash text for a context-function error reason."
+  def error_message(:forbidden), do: "Seu perfil não permite esta operação."
   def error_message(:already_voided), do: "Este strike já foi anulado."
   def error_message(:not_found), do: "Registro não encontrado."
   def error_message(:already_removed), do: "O membro já foi removido."

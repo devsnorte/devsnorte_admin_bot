@@ -58,15 +58,35 @@ defmodule DevsnorteAdminBotWeb.AccessAuth do
       when is_binary(email) do
     expiry = session["admin_exp"]
 
-    if session_fresh?(expiry) do
-      socket =
-        socket
-        |> Phoenix.Component.assign(admin_email: email, admin_exp: expiry)
-        |> Phoenix.LiveView.attach_hook(:admin_expiry, :handle_event, &authorize_event/3)
+    role = DevsnorteAdminBot.Roles.role(email)
 
-      {:cont, socket}
-    else
-      {:halt, Phoenix.LiveView.redirect(socket, to: "/")}
+    cond do
+      not session_fresh?(expiry) ->
+        {:halt, Phoenix.LiveView.redirect(socket, to: "/")}
+
+      role == :reader and socket.view != DevsnorteAdminBotWeb.OperationsLive ->
+        {:halt, Phoenix.LiveView.redirect(socket, to: "/operations")}
+
+      true ->
+        if is_integer(expiry) and Phoenix.LiveView.connected?(socket) do
+          Process.send_after(
+            self(),
+            :end_admin_session,
+            max(1, expiry * 1000 - System.system_time(:millisecond))
+          )
+        end
+
+        socket =
+          socket
+          |> Phoenix.Component.assign(admin_email: email, admin_exp: expiry, role: role)
+          |> Phoenix.LiveView.attach_hook(:admin_info_expiry, :handle_info, fn message, socket ->
+            if message == :end_admin_session or not session_fresh?(socket.assigns.admin_exp),
+              do: {:halt, Phoenix.LiveView.redirect(socket, to: "/")},
+              else: {:cont, socket}
+          end)
+          |> Phoenix.LiveView.attach_hook(:admin_expiry, :handle_event, &authorize_event/3)
+
+        {:cont, socket}
     end
   end
 

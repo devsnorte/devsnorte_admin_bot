@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"sync"
 	"time"
@@ -48,11 +49,13 @@ func (a waActions) Remove(ctx context.Context, group, jid types.JID) error {
 }
 
 type apiServer struct {
-	secret string
-	watch  map[types.JID]bool
-	acts   actions
-	health func() (connected, loggedIn bool)
-	now    func() time.Time
+	store    *deliveryStore
+	previous string
+	secret   string
+	watch    map[types.JID]bool
+	acts     actions
+	health   func() (connected, loggedIn bool)
+	now      func() time.Time
 	// replays must be non-nil.
 	replays *replayCache
 }
@@ -100,7 +103,17 @@ func (s *apiServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, l := s.health()
-	writeJSON(w, http.StatusOK, map[string]bool{"connected": c, "logged_in": l})
+	if s.store == nil {
+		writeJSON(w, http.StatusOK, map[string]bool{"connected": c, "logged_in": l})
+		return
+	}
+	var pending, dead, uncertain int
+	err := s.store.QueryRow("SELECT (SELECT count(*) FROM outbox WHERE dead=0),(SELECT count(*) FROM outbox WHERE dead=1),(SELECT count(*) FROM effects WHERE status='executing')").Scan(&pending, &dead, &uncertain)
+	if err != nil {
+		writeJSON(w, 503, map[string]bool{"ok": false})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"connected": c, "logged_in": l, "outbox": pending, "dead": dead, "uncertain": uncertain})
 }
 
 func (s *apiServer) handleDelete(w http.ResponseWriter, r *http.Request) {
@@ -161,12 +174,8 @@ func (s *apiServer) readSigned(w http.ResponseWriter, r *http.Request, dst any) 
 		}
 		return false
 	}
-	if err := verify(s.secret, r.Header.Get(headerTimestamp), r.Header.Get(headerSignature), body, s.now()); err != nil {
+	if !s.verifyCommand(r, body) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
-		return false
-	}
-	if s.replays.seen(r.Header.Get(headerSignature), s.now()) {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "replayed request"})
 		return false
 	}
 	if err := json.Unmarshal(body, dst); err != nil {
@@ -188,13 +197,34 @@ func (s *apiServer) watchedGroup(w http.ResponseWriter, raw string) (types.JID, 
 func (s *apiServer) run(w http.ResponseWriter, r *http.Request, fn func(context.Context) error) {
 	ctx, cancel := context.WithTimeout(r.Context(), actionTimeout)
 	defer cancel()
+	state, err := s.reserve(r)
+	if err != nil || state == "executing" {
+		writeJSON(w, 409, map[string]string{"error": "check_delivery"})
+		return
+	}
+	if state == "done" {
+		writeJSON(w, 200, map[string]bool{"ok": true})
+		return
+	}
+	id := r.Header.Get("Idempotency-Key")
 	if err := fn(ctx); err != nil {
+		if s.store != nil && ctx.Err() == nil {
+			if _, e := s.store.Exec("DELETE FROM effects WHERE id=?", id); e != nil {
+				log.Print("effect release failed")
+			}
+		}
 		if errors.Is(err, errWarningRecipient) {
 			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error()})
 			return
 		}
 		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
 		return
+	}
+	if s.store != nil {
+		if _, err = s.store.Exec("UPDATE effects SET status='done' WHERE id=?", id); err != nil {
+			writeJSON(w, 503, map[string]bool{"ok": false})
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

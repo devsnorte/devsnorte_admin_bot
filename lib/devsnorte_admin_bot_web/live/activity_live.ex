@@ -37,6 +37,7 @@ defmodule DevsnorteAdminBotWeb.ActivityLive do
       enforcement={@enforcement}
       bridge={@bridge}
     >
+      <.link navigate={~p"/operations"}>Saúde e retenção</.link>
       <.page_heading title="Atividade" count={length(@actions)} />
       <p :if={@actions == []} class="empty"><.icon name="activity" /> Nenhuma ação ainda.</p>
       <ol :if={@actions != []} class="feed" aria-label="Atividade recente">
@@ -50,7 +51,7 @@ defmodule DevsnorteAdminBotWeb.ActivityLive do
           </div>
           <p :if={a.error} class="error-detail">{a.error}</p>
           <button
-            :if={a.status == :failed}
+            :if={@role==:admin and a.status == :failed}
             type="button"
             class="btn"
             phx-click="retry"

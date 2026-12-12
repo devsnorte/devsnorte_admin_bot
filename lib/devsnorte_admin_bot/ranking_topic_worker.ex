@@ -109,7 +109,12 @@ defmodule DevsnorteAdminBot.RankingTopicWorker do
     text = String.slice(message.text, 0, 2400)
     state = %{message: %{text: text}, recent_messages: context}
 
-    with {:ok, reply} <- Jev.HTTP.post(state, @questions, max_retries: 0) do
+    DevsnorteAdminBot.Operations.track(:jev, %{})
+
+    with {:ok, reply} <-
+           Jev.HTTP.post(DevsnorteAdminBot.Privacy.Redactor.clean(state), @questions,
+             max_retries: 0
+           ) do
       topic = topic(reply, text == message.text)
       checked = where(query, [m], m.sent_at == ^message.sent_at)
 

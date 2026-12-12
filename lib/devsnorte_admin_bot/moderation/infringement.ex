@@ -21,6 +21,8 @@ defmodule DevsnorteAdminBot.Moderation.Infringement do
     field :appealed_at, :utc_datetime
     field :upheld_at, :utc_datetime
     field :upheld_by, :string
+    field :rule_version, :string, default: "2026-12"
+    field :decision_source, :string, default: "manual"
     field :reason, :string
     field :created_by, :string
     field :voided_at, :utc_datetime

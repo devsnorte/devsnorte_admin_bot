@@ -8,6 +8,7 @@ defmodule DevsnorteAdminBot.Moderation do
   require Logger
 
   alias Ecto.Multi
+  alias DevsnorteAdminBot.{Appeals, Roles, Audit, Identity.Membership}
 
   alias DevsnorteAdminBot.Moderation.{
     Action,
@@ -59,22 +60,27 @@ defmodule DevsnorteAdminBot.Moderation do
     # The member upsert takes the SQLite write lock before looking up the message,
     # so competing originals and edits reconcile against the last committed delivery.
     Multi.new()
-    |> Multi.insert(:member, member_changeset(attrs),
+    |> Multi.insert(:member, fn _ -> member_changeset(attrs) end,
       on_conflict: member_upsert(),
       conflict_target: :jid,
       returning: true
     )
     |> Multi.run(:delivery, fn _repo, %{member: member} ->
-      changeset = Message.ingest_changeset(%Message{member_id: member.id}, attrs)
+      changeset =
+        Message.ingest_changeset(
+          %Message{member_id: member.id, sender_jid: attrs["sender_jid"]},
+          attrs
+        )
 
       changeset =
         if edited?, do: Ecto.Changeset.validate_required(changeset, :edited_at), else: changeset
 
       with {:ok, incoming} <- Ecto.Changeset.apply_action(changeset, :insert) do
+        Membership.observe(member, incoming.group_jid, [incoming.sender_jid, attrs["sender_alt"]])
         reconcile(Repo.get(Message, incoming.id), incoming, edited?)
       end
     end)
-    |> Repo.transaction()
+    |> Repo.transaction(mode: :immediate)
     |> case do
       {:ok, %{delivery: outcome}} ->
         if outcome in [:edited, :edit_ignored], do: broadcast_changed()
@@ -130,6 +136,7 @@ defmodule DevsnorteAdminBot.Moderation do
     if message.awaiting_original or legacy_placeholder? do
       changes = [
         sent_at: incoming.sent_at,
+        sender_jid: incoming.sender_jid,
         awaiting_original: false,
         edited_at:
           message.edited_at ||
@@ -190,7 +197,7 @@ defmodule DevsnorteAdminBot.Moderation do
 
   defp member_changeset(attrs) do
     Member.changeset(%Member{}, %{
-      "jid" => attrs["sender_jid"],
+      "jid" => Membership.canonical(attrs["sender_jid"], attrs["sender_alt"]),
       "phone" => attrs["sender_phone"],
       "name" => attrs["sender_name"]
     })
@@ -268,8 +275,9 @@ defmodule DevsnorteAdminBot.Moderation do
     |> Multi.run(:infringement, fn _repo, %{decision: {outcome, verdict}} ->
       insert_infringement(outcome, message, verdict, actor)
     end)
-    |> Multi.run(:actions, fn _repo, %{decision: {outcome, _verdict}} ->
-      insert_actions(outcome, message, actor)
+    |> Multi.run(:actions, fn _repo, %{decision: {outcome, _verdict}, infringement: strike} ->
+      if strike, do: Audit.record(actor, "strike.created", strike.id)
+      queue_actions(action_kinds(outcome), message, actor, strike)
     end)
     |> Multi.run(:strike_warning, fn _repo, %{decision: {outcome, _verdict}} ->
       StrikeWarnings.after_verdict(outcome, message, actor)
@@ -331,6 +339,12 @@ defmodule DevsnorteAdminBot.Moderation do
       message_id: message.id,
       category: infringement_category(verdict["category"]),
       reason: verdict["reason_pt"],
+      decision_source:
+        cond do
+          actor != "bot" -> "admin"
+          message.kind in [:voice_note, :audio, :sound_sticker, :group_status] -> "rule"
+          true -> "ai"
+        end,
       created_by: actor
     }
     |> Ecto.Changeset.change()
@@ -358,17 +372,15 @@ defmodule DevsnorteAdminBot.Moderation do
 
   defp action_kinds(_none_or_review), do: []
 
-  defp insert_actions(outcome, message, actor) do
-    queue_actions(action_kinds(outcome), message, actor)
-  end
-
-  defp queue_actions(kinds, message, actor) do
+  defp queue_actions(kinds, message, actor, strike \\ nil) do
     kinds
-    |> reject_duplicate_removal(message.member_id)
+    |> reject_duplicate_removal(message.member_id, message.group_jid)
     |> Enum.reduce_while({:ok, []}, fn kind, {:ok, acc} ->
       with {:ok, action} <-
              Repo.insert(%Action{
                kind: kind,
+               source: if(strike, do: :verdict, else: :stickers),
+               infringement_id: strike && strike.id,
                group_jid: message.group_jid,
                member_id: message.member_id,
                message_id: message.id,
@@ -384,15 +396,17 @@ defmodule DevsnorteAdminBot.Moderation do
 
   # An automatic ban must not queue a second removal for a member who is already gone or
   # already has one pending; the infringement and the message deletion still happen.
-  defp reject_duplicate_removal(kinds, member_id) do
-    if removal_redundant?(member_id), do: List.delete(kinds, :remove_member), else: kinds
+  defp reject_duplicate_removal(kinds, member_id, group) do
+    if removal_redundant?(member_id, group), do: List.delete(kinds, :remove_member), else: kinds
   end
 
-  defp removal_redundant?(member_id) do
-    Repo.exists?(from(m in Member, where: m.id == ^member_id and m.status == :removed)) or
+  defp removal_redundant?(member_id, group) do
+    Membership.removed?(member_id, group) or
       Repo.exists?(
         from(a in Action,
-          where: a.member_id == ^member_id and a.kind == :remove_member and a.status == :pending
+          where:
+            a.member_id == ^member_id and a.group_jid == ^group and a.kind == :remove_member and
+              a.status in [:pending, :executing]
         )
       )
   end
@@ -494,75 +508,14 @@ defmodule DevsnorteAdminBot.Moderation do
     )
   end
 
-  defp owned_infringements(jids) do
-    members = from m in Member, where: m.jid in ^jids, select: m.id
-    from i in Infringement, where: i.member_id in subquery(members)
-  end
-
-  def member_history(jids) do
-    Repo.all(
-      from i in owned_infringements(jids),
-        order_by: [desc: i.inserted_at, desc: i.id],
-        select: map(i, [:id, :category, :inserted_at, :reason, :appeal, :voided_at, :upheld_at])
-    )
-  end
-
-  def request_review(jids, id, reason)
-      when is_binary(id) and byte_size(id) <= 19 and is_binary(reason) and
-             byte_size(reason) <= 4000 do
-    reason = String.trim(reason)
-
-    with {id, ""} when id > 0 and id <= 9_223_372_036_854_775_807 <- Integer.parse(id),
-         true <- String.valid?(reason) and String.length(reason) in 1..1000 do
-      query =
-        from i in owned_infringements(jids),
-          where: i.id == ^id and is_nil(i.voided_at) and is_nil(i.appeal)
-
-      update_review(query, appeal: reason, appealed_at: DateTime.utc_now(:second))
-    else
-      _ -> {:error, :invalid}
-    end
-  end
-
-  def request_review(_, _, _), do: {:error, :invalid}
-
-  defp pending_appeals do
-    from i in Infringement,
-      where: not is_nil(i.appeal) and is_nil(i.voided_at) and is_nil(i.upheld_at)
-  end
-
-  def list_appeals do
-    Repo.all(
-      from i in pending_appeals(), order_by: i.appealed_at, preload: [:member, message: :media]
-    )
-  end
-
-  def decide_appeal(id, decision, actor) when decision in ["void", "uphold"] do
-    now = DateTime.utc_now(:second)
-
-    fields =
-      case decision do
-        "void" -> [voided_at: now, voided_by: actor]
-        "uphold" -> [upheld_at: now, upheld_by: actor]
-      end
-
-    update_review(from(i in pending_appeals(), where: i.id == ^id), fields)
-  end
-
-  defp update_review(query, fields) do
-    case Repo.update_all(query, set: [{:updated_at, DateTime.utc_now(:second)} | fields]) do
-      {1, _} ->
-        broadcast_changed()
-        :ok
-
-      _ ->
-        {:error, :not_in_review}
-    end
-  end
+  def member_history(jids), do: elem(Appeals.history(jids, nil), 0)
+  defdelegate request_review(jids, id, reason), to: Appeals, as: :request
+  defdelegate list_appeals(), to: Appeals, as: :list
+  defdelegate decide_appeal(id, decision, actor), to: Appeals, as: :decide
 
   def review_count do
     Repo.aggregate(from(m in Message, where: m.status == :review), :count) +
-      Repo.aggregate(pending_appeals(), :count)
+      Repo.aggregate(Appeals.pending(), :count)
   end
 
   def list_review do
@@ -589,25 +542,19 @@ defmodule DevsnorteAdminBot.Moderation do
     do: DateTime.add(DateTime.utc_now(:second), -Policy.strike_window_days(), :day)
 
   @doc "Annuls a strike. `{:error, :already_voided | :not_found}` otherwise."
-  def void_infringement(id, actor) do
-    query = from(i in Infringement, where: i.id == ^id and is_nil(i.voided_at))
-    now = DateTime.utc_now(:second)
-
-    case Repo.update_all(query, set: [voided_at: now, voided_by: actor, updated_at: now]) do
-      {1, _} ->
-        broadcast_changed()
-        :ok
-
-      {0, _} ->
-        if Repo.get(Infringement, id), do: {:error, :already_voided}, else: {:error, :not_found}
-    end
-  end
+  def void_infringement(id, actor), do: Appeals.decide(id, "annul", actor)
 
   @doc """
   Queues removal of a member from the group of their latest message. Refuses
   (`:not_found | :already_removed | :ban_pending | :no_messages`) rather than double-banning.
   """
   def ban_member(member_id, actor) do
+    if Roles.allowed?(actor, :admin),
+      do: do_ban_member(member_id, actor),
+      else: {:error, :forbidden}
+  end
+
+  defp do_ban_member(member_id, actor) do
     Multi.new()
     |> Multi.run(:group_jid, fn _repo, _changes -> ban_target(member_id) end)
     |> Multi.insert(:action, fn %{group_jid: group_jid} ->
@@ -624,6 +571,7 @@ defmodule DevsnorteAdminBot.Moderation do
     |> Repo.transaction()
     |> case do
       {:ok, %{action: action}} ->
+        Audit.record(actor, "manual.removal", action.id)
         broadcast_changed()
         {:ok, action}
 
@@ -635,17 +583,11 @@ defmodule DevsnorteAdminBot.Moderation do
   defp ban_target(member_id) do
     case Repo.get(Member, member_id) do
       nil -> {:error, :not_found}
-      %Member{status: :removed} -> {:error, :already_removed}
       %Member{} -> ban_group(member_id)
     end
   end
 
   defp ban_group(member_id) do
-    pending =
-      from(a in Action,
-        where: a.member_id == ^member_id and a.kind == :remove_member and a.status == :pending
-      )
-
     last_group =
       from(m in Message,
         where: m.member_id == ^member_id,
@@ -654,10 +596,13 @@ defmodule DevsnorteAdminBot.Moderation do
         select: m.group_jid
       )
 
+    group = Repo.one(last_group)
+
     cond do
-      Repo.exists?(pending) -> {:error, :ban_pending}
-      group_jid = Repo.one(last_group) -> {:ok, group_jid}
-      true -> {:error, :no_messages}
+      is_nil(group) -> {:error, :no_messages}
+      Membership.removed?(member_id, group) -> {:error, :already_removed}
+      removal_redundant?(member_id, group) -> {:error, :ban_pending}
+      true -> {:ok, group}
     end
   end
 
@@ -667,6 +612,12 @@ defmodule DevsnorteAdminBot.Moderation do
   that question). `{:error, :not_in_review | :no_category | :not_found}` otherwise.
   """
   def confirm_review(message_id, actor) do
+    if Roles.allowed?(actor, :review),
+      do: do_confirm_review(message_id, actor),
+      else: {:error, :forbidden}
+  end
+
+  defp do_confirm_review(message_id, actor) do
     case Repo.get(Message, message_id) do
       nil ->
         {:error, :not_found}
@@ -702,6 +653,12 @@ defmodule DevsnorteAdminBot.Moderation do
 
   @doc "An admin rules a `:review` message harmless; who is recorded in the verdict."
   def dismiss_review(message_id, actor) do
+    if Roles.allowed?(actor, :review),
+      do: do_dismiss_review(message_id, actor),
+      else: {:error, :forbidden}
+  end
+
+  defp do_dismiss_review(message_id, actor) do
     case Repo.get(Message, message_id) do
       nil ->
         {:error, :not_found}
@@ -714,6 +671,7 @@ defmodule DevsnorteAdminBot.Moderation do
         update = fn ->
           case Repo.update_all(query, set: changes) do
             {1, _} ->
+              Audit.record(actor, "review.dismissed", message_id)
               RankingTopicWorker.enqueue(%{message | status: :ok})
               {:ok, :dismissed}
 
@@ -734,6 +692,12 @@ defmodule DevsnorteAdminBot.Moderation do
 
   @doc "Requeues a `:failed` action. `{:error, :not_failed}` for any other status."
   def retry_action(action_id, actor) do
+    if Roles.allowed?(actor, :admin),
+      do: do_retry_action(action_id, actor),
+      else: {:error, :forbidden}
+  end
+
+  defp do_retry_action(action_id, actor) do
     query = from(a in Action, where: a.id == ^action_id and a.status == :failed)
 
     Multi.new()
@@ -749,6 +713,7 @@ defmodule DevsnorteAdminBot.Moderation do
     |> Repo.transaction()
     |> case do
       {:ok, _changes} ->
+        Audit.record(actor, "action.retry", action_id)
         Logger.info("action #{action_id} retried by #{actor}")
         broadcast_changed()
         :ok

@@ -79,6 +79,18 @@ defmodule DevsnorteAdminBot.Moderation.ActionWorkerTest do
     end)
   end
 
+  test "revoke uses the original sender when the member has another identity", %{member: member} do
+    enforcement(true)
+    stub_bridge_ok()
+
+    Repo.get!(Message, "MSG1")
+    |> Ecto.Changeset.change(sender_jid: "123@s.whatsapp.net")
+    |> Repo.update!()
+
+    assert :ok = run(action(member, :delete_message))
+    assert_receive {:bridge, "POST", "/actions/delete", %{"sender_jid" => "123@s.whatsapp.net"}}
+  end
+
   test "group rules enforce removals only in Devs Norte", %{member: member} do
     enforcement(:group_rules)
     stub_bridge_ok()
