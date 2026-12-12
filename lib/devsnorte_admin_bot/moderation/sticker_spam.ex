@@ -1,49 +1,54 @@
 defmodule DevsnorteAdminBot.Moderation.StickerSpam do
   @moduledoc """
-  Frequency is checked once on original delivery, independently of image moderation.
-  The ingest transaction serializes the count and action. Only a delivered warning
-  can turn a later burst into a removal.
+  Check the third consecutive silent sticker once, inside the original ingest
+  transaction. Image moderation and the sound-sticker strike rule run separately.
   """
   import Ecto.Query
   alias DevsnorteAdminBot.Moderation.{Action, Message, Policy}
   alias DevsnorteAdminBot.Repo
 
-  @window 60
   @warning_days 90
 
   def text do
-    "Olá! No Devs Norte, envie no máximo duas figurinhas por minuto. " <>
+    "Olá! No Devs Norte, envie no máximo duas figurinhas seguidas. " <>
+      "A sequência termina quando você envia outro tipo de mensagem no grupo. " <>
       "Se repetir o spam em outra sequência nos próximos #{@warning_days} dias, você será removido do grupo."
   end
 
   def action(%Message{kind: :sticker, sender_is_admin: false} = message) do
     if Policy.live_group?(message.group_jid) and Policy.enforcement() in [true, :group_rules] do
-      stickers =
-        from m in Message,
-          where: m.member_id == ^message.member_id and m.group_jid == ^message.group_jid,
-          where: m.kind == :sticker and m.sender_is_admin == false and not m.awaiting_original,
-          where: m.sent_at <= ^message.sent_at,
-          order_by: [desc: m.sent_at],
-          select: m.sent_at
+      # WhatsApp timestamps have second precision. Break ties by SQLite insertion
+      # order, since WhatsApp message IDs are not chronological.
+      previous =
+        Repo.all(
+          from m in Message,
+            where: m.member_id == ^message.member_id and m.group_jid == ^message.group_jid,
+            where:
+              m.id != ^message.id and m.sent_at <= ^message.sent_at and not m.awaiting_original,
+            order_by: [desc: m.sent_at, desc: fragment("rowid")],
+            limit: 3,
+            select: {m.kind, m.sender_is_admin, m.sent_at}
+        )
 
-      start = DateTime.add(message.sent_at, -@window)
-      recent = Repo.all(from m in stickers, where: m.sent_at > ^start, limit: 3)
-
-      if length(recent) == 3, do: check_warning(message, stickers, List.last(recent))
+      case previous do
+        [{:sticker, _, _}, {:sticker, _, _}, {:sticker, _, _}] -> nil
+        [{:sticker, false, _}, {:sticker, false, first} | _] -> check_warning(message, first)
+        _ -> nil
+      end
     end
   end
 
   def action(_message), do: nil
 
-  defp check_warning(message, stickers, first) do
-    cutoff = DateTime.add(DateTime.utc_now(:second), -@warning_days, :day)
+  defp check_warning(message, first) do
+    cutoff = DateTime.add(message.sent_at, -@warning_days, :day)
 
     warning =
       Repo.one(
         from a in Action,
           where: a.group_jid == ^message.group_jid and a.member_id == ^message.member_id,
           where: a.kind == :warn_stickers,
-          where: a.status == :pending or (a.status == :done and a.updated_at >= ^cutoff),
+          where: a.status == :pending or (a.status == :done and a.updated_at > ^cutoff),
           order_by: [desc: a.id],
           limit: 1
       )
@@ -56,17 +61,7 @@ defmodule DevsnorteAdminBot.Moderation.StickerSpam do
         nil
 
       %{updated_at: delivered} ->
-        if DateTime.after?(first, delivered) and new_sequence?(stickers, delivered),
-          do: :remove_member
+        if DateTime.after?(first, delivered), do: :remove_member
     end
-  end
-
-  # Require a full quiet minute after the warning, even in a long continuous flood.
-  defp new_sequence?(stickers, delivered) do
-    times = Repo.all(from m in stickers, where: m.sent_at > ^delivered)
-
-    (times ++ [delivered])
-    |> Enum.chunk_every(2, 1, :discard)
-    |> Enum.any?(fn [later, earlier] -> DateTime.diff(later, earlier) >= @window end)
   end
 end

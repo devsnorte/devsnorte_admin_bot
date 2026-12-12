@@ -40,16 +40,21 @@ func extract(m *waE2E.Message) (kind string, text *string, ok bool) {
 		return "image", nonEmpty(m.GetImageMessage().GetCaption()), true
 	case m.GetStickerMessage() != nil:
 		return "sticker", nil, true
-	case m.GetVideoMessage().GetGifPlayback():
-		// A WhatsApp "GIF" is a looping mp4; its frames are moderated like an animated sticker.
-		return "other", nonEmpty(m.GetVideoMessage().GetCaption()), true
-	case m.GetVideoMessage().GetCaption() != "":
+	case m.GetVideoMessage() != nil:
 		return "other", nonEmpty(m.GetVideoMessage().GetCaption()), true
 	case strings.TrimSpace(m.GetDocumentMessage().GetCaption()) != "":
 		return "other", nonEmpty(m.GetDocumentMessage().GetCaption()), true
 	case strings.EqualFold(m.GetDocumentMessage().GetMimetype(), "application/pdf") ||
 		strings.HasSuffix(strings.ToLower(m.GetDocumentMessage().GetFileName()), ".pdf"):
 		return "pdf", nonEmpty(m.GetDocumentMessage().GetFileName()), true
+	case m.GetDocumentMessage() != nil || m.GetPtvMessage() != nil || m.GetEventMessage() != nil ||
+		m.GetContactMessage() != nil || m.GetContactsArrayMessage() != nil ||
+		m.GetLocationMessage() != nil || m.GetLiveLocationMessage() != nil ||
+		m.GetPollCreationMessage() != nil || m.GetPollCreationMessageV2() != nil ||
+		m.GetPollCreationMessageV3() != nil || m.GetPollCreationMessageV4() != nil ||
+		m.GetPollCreationMessageV5() != nil || m.GetPollCreationMessageV6() != nil:
+		// A new post ends the sender's sticker sequence. No content is needed.
+		return "other", nil, true
 	default:
 		return "", nil, false
 	}
