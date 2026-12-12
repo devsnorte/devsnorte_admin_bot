@@ -76,8 +76,15 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
     days_ago = Keyword.get(opts, :days_ago, 1)
     at = DateTime.utc_now(:second) |> DateTime.add(-days_ago * 86_400)
 
+    previous =
+      DevsnorteAdminBot.ModerationFixtures.message(member, %{
+        group_jid: opts[:group] || "120363@g.us",
+        sent_at: at
+      })
+
     Repo.insert!(%Infringement{
       member_id: member.id,
+      message_id: previous.id,
       category: :conduct,
       reason: "antiga",
       created_by: "bot",
@@ -327,7 +334,7 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
       :ok
     end
 
-    for kind <- [:voice_note, :sound_sticker] do
+    for kind <- [:voice_note, :sound_sticker, :audio] do
       @kind kind
       test "#{kind} queues one deletion and one infraction across redelivery and retries" do
         attrs = %{"kind" => Atom.to_string(@kind), "text" => nil}
@@ -358,6 +365,42 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
       end
     end
 
+    test "a filename alone cannot establish piracy" do
+      id = ingest(%{"kind" => "pdf", "text" => "Livro.pdf"})
+      assert :ok = run(id)
+      assert message(id).status == :review
+      assert message(id).verdict["category"] == "piracy"
+      assert Repo.all(Action) == []
+    end
+
+    test "a strike in a different group cannot trigger a ban" do
+      id = ingest(%{"kind" => "audio", "text" => nil})
+      member = member_for(id)
+      add_strike(member)
+      add_strike(member, group: "other@g.us")
+      assert :ok = run(id)
+      assert [%Action{kind: :delete_message}] = Repo.all(Action)
+    end
+
+    test "group Status is held until an admin verifies permission" do
+      for decision <- [:dismiss, :confirm] do
+        id = ingest(%{"kind" => "group_status", "text" => nil})
+        assert :ok = run(id)
+        assert message(id).status == :review
+        refute Repo.get_by(Action, message_id: id)
+
+        case decision do
+          :dismiss ->
+            assert :ok = Moderation.dismiss_review(id, "admin")
+            refute Repo.get_by(Infringement, message_id: id)
+
+          :confirm ->
+            assert {:ok, :strike} = Moderation.confirm_review(id, "admin")
+            assert Repo.get_by!(Infringement, message_id: id).category == :group_status
+        end
+      end
+    end
+
     test "other watched groups get no automatic media infraction" do
       for kind <- ["voice_note", "sound_sticker"] do
         id = ingest(%{"group_jid" => "observe@g.us", "kind" => kind, "text" => nil})
@@ -369,14 +412,14 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
       assert Repo.all(Action) == []
     end
 
-    test "even at the strike threshold the sticker only queues deletion" do
+    test "the third strike removes a member even for a sound sticker" do
       id = ingest(%{"kind" => "sound_sticker", "text" => nil})
       member = member_for(id)
       add_strike(member)
       add_strike(member)
       assert :ok = run(id)
       assert Repo.aggregate(Infringement, :count) == 3
-      assert [%Action{kind: :delete_message}] = Repo.all(Action)
+      assert Enum.sort(Enum.map(Repo.all(Action), & &1.kind)) == [:delete_message, :remove_member]
     end
 
     test "preserves admin exemption and sends unknown admin status to review" do

@@ -22,10 +22,16 @@ func extract(m *waE2E.Message) (kind string, text *string, ok bool) {
 		return &s
 	}
 	switch {
+	case m.GetGroupStatusMessage() != nil || m.GetGroupStatusMessageV2() != nil || m.GetGroupStatusMentionMessage() != nil ||
+		m.GetImageMessage().GetContextInfo().GetIsGroupStatus() || m.GetVideoMessage().GetContextInfo().GetIsGroupStatus() ||
+		m.GetExtendedTextMessage().GetContextInfo().GetIsGroupStatus() || m.GetAudioMessage().GetContextInfo().GetIsGroupStatus():
+		return "group_status", nil, true
 	case m.GetAudioStickerMessage().GetMessage() != nil || m.GetStickerMessage().GetAudioMessage() != nil:
 		return "sound_sticker", nil, true
 	case m.GetAudioMessage().GetPTT():
 		return "voice_note", nil, true
+	case m.GetAudioMessage() != nil:
+		return "audio", nil, true
 	case m.GetConversation() != "":
 		return "text", nonEmpty(m.GetConversation()), true
 	case m.GetExtendedTextMessage() != nil:
@@ -39,8 +45,11 @@ func extract(m *waE2E.Message) (kind string, text *string, ok bool) {
 		return "other", nonEmpty(m.GetVideoMessage().GetCaption()), true
 	case m.GetVideoMessage().GetCaption() != "":
 		return "other", nonEmpty(m.GetVideoMessage().GetCaption()), true
-	case m.GetDocumentMessage().GetCaption() != "":
+	case strings.TrimSpace(m.GetDocumentMessage().GetCaption()) != "":
 		return "other", nonEmpty(m.GetDocumentMessage().GetCaption()), true
+	case strings.EqualFold(m.GetDocumentMessage().GetMimetype(), "application/pdf") ||
+		strings.HasSuffix(strings.ToLower(m.GetDocumentMessage().GetFileName()), ".pdf"):
+		return "pdf", nonEmpty(m.GetDocumentMessage().GetFileName()), true
 	default:
 		return "", nil, false
 	}

@@ -18,6 +18,7 @@ defmodule DevsnorteAdminBot.Moderation do
     MessageMedia,
     ModerateWorker,
     Policy,
+    StickerSpam,
     StrikeWarnings
   }
 
@@ -87,7 +88,10 @@ defmodule DevsnorteAdminBot.Moderation do
   defp reconcile(nil, incoming, edited?) do
     message = Repo.insert!(%{incoming | awaiting_original: edited?})
     insert_media(message.id, incoming.incoming_media)
-    enqueue(message, :new)
+
+    with {:ok, _} <- sticker_actions(message, edited?) do
+      enqueue(message, :new)
+    end
   end
 
   defp reconcile(message, incoming, _edited?)
@@ -145,6 +149,15 @@ defmodule DevsnorteAdminBot.Moderation do
       end
     else
       {:ok, :duplicate}
+    end
+  end
+
+  defp sticker_actions(_message, true), do: {:ok, []}
+
+  defp sticker_actions(message, false) do
+    case StickerSpam.action(message) do
+      nil -> {:ok, []}
+      kind -> queue_actions([kind], message, "bot")
     end
   end
 
@@ -244,7 +257,7 @@ defmodule DevsnorteAdminBot.Moderation do
   defp verdict_steps(multi, message, screen, verdict, actor, downgrade?) do
     multi
     |> Multi.run(:decision, fn _repo, _changes ->
-      {:ok, decide(message, verdict, active_strike_count(message.member_id), downgrade?)}
+      {:ok, decide(message, verdict, active_strike_count(message), downgrade?)}
     end)
     |> Multi.run(:message, fn _repo, %{decision: {outcome, verdict}} ->
       guarded_update(
@@ -292,12 +305,16 @@ defmodule DevsnorteAdminBot.Moderation do
   defp decide(_message, verdict, strikes, _downgrade?),
     do: {Policy.decide(verdict, strikes), verdict}
 
-  defp active_strike_count(member_id) do
+  defp active_strike_count(message) do
     cutoff = strike_cutoff()
 
     Repo.aggregate(
       from(i in Infringement,
-        where: i.member_id == ^member_id and is_nil(i.voided_at) and i.inserted_at >= ^cutoff
+        join: m in Message,
+        on: m.id == i.message_id and m.member_id == i.member_id,
+        where:
+          i.member_id == ^message.member_id and is_nil(i.voided_at) and i.inserted_at >= ^cutoff,
+        where: m.group_jid == ^message.group_jid
       ),
       :count
     )
@@ -329,6 +346,8 @@ defmodule DevsnorteAdminBot.Moderation do
   defp infringement_category("political"), do: :political
   defp infringement_category("conduct"), do: :conduct
   defp infringement_category("sales"), do: :sales
+  defp infringement_category("audio"), do: :audio
+  defp infringement_category("group_status"), do: :group_status
   defp infringement_category("voice_note"), do: :voice_note
   defp infringement_category("sound_sticker"), do: :sound_sticker
 
@@ -340,8 +359,11 @@ defmodule DevsnorteAdminBot.Moderation do
   defp action_kinds(_none_or_review), do: []
 
   defp insert_actions(outcome, message, actor) do
-    outcome
-    |> action_kinds()
+    queue_actions(action_kinds(outcome), message, actor)
+  end
+
+  defp queue_actions(kinds, message, actor) do
+    kinds
     |> reject_duplicate_removal(message.member_id)
     |> Enum.reduce_while({:ok, []}, fn kind, {:ok, acc} ->
       with {:ok, action} <-
@@ -689,7 +711,10 @@ defmodule DevsnorteAdminBot.Moderation do
   defp insert_media(_id, _rows), do: 0
 
   defp enqueue(message, outcome) do
-    queue = if message.kind in [:sound_sticker, :voice_note], do: :media_rules, else: :moderation
+    queue =
+      if message.kind in [:sound_sticker, :voice_note, :audio, :group_status],
+        do: :media_rules,
+        else: :moderation
 
     with {:ok, _job} <- Oban.insert(ModerateWorker.new(%{message_id: message.id}, queue: queue)),
          do: {:ok, outcome}

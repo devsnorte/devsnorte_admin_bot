@@ -5,7 +5,17 @@ defmodule DevsnorteAdminBot.Moderation.Infringement do
 
   schema "infringements" do
     field :category, Ecto.Enum,
-      values: [:bet, :piracy, :political, :conduct, :sales, :sound_sticker, :voice_note]
+      values: [
+        :bet,
+        :piracy,
+        :political,
+        :conduct,
+        :sales,
+        :sound_sticker,
+        :voice_note,
+        :audio,
+        :group_status
+      ]
 
     field :reason, :string
     field :created_by, :string

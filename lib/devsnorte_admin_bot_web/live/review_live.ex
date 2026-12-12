@@ -72,6 +72,9 @@ defmodule DevsnorteAdminBotWeb.ReviewLive do
               item.verdict["review_reason"]
             )}</span>
           </div>
+          <p :if={item.verdict["category"] in ["sales", "group_status"]}>
+            Confira a autorização prévia dos admins. Se a publicação foi autorizada, descarte a infração.
+          </p>
           <div class="actions">
             <button
               type="button"

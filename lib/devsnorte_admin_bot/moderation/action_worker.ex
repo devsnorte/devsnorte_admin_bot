@@ -6,7 +6,7 @@ defmodule DevsnorteAdminBot.Moderation.ActionWorker do
   use Oban.Worker, queue: :actions, max_attempts: 5
 
   alias DevsnorteAdminBot.Bridge
-  alias DevsnorteAdminBot.Moderation.{Action, Member, Policy, StrikeWarnings}
+  alias DevsnorteAdminBot.Moderation.{Action, Member, Policy, StickerSpam, StrikeWarnings}
   alias DevsnorteAdminBot.Repo
   alias Ecto.Multi
 
@@ -29,7 +29,7 @@ defmodule DevsnorteAdminBot.Moderation.ActionWorker do
         complete(action, member)
 
       {:error, {:http, 409, %{"error" => "ineligible_recipient"}}}
-      when action.kind == :warn_member ->
+      when action.kind in [:warn_member, :warn_stickers] ->
         set_status(action, :skipped)
 
       {:error, reason} ->
@@ -39,6 +39,15 @@ defmodule DevsnorteAdminBot.Moderation.ActionWorker do
 
   defp call_bridge(%Action{kind: :delete_message} = action, member),
     do: Bridge.delete_message(action.group_jid, member.jid, action.message_id)
+
+  defp call_bridge(%Action{kind: :warn_stickers} = action, member),
+    do:
+      Bridge.warn_member(
+        action.group_jid,
+        member.jid,
+        "stickers-" <> action.message_id,
+        StickerSpam.text()
+      )
 
   defp call_bridge(%Action{kind: :warn_member} = action, member),
     do: Bridge.warn_member(action.group_jid, member.jid, action.message_id, StrikeWarnings.text())
@@ -79,12 +88,19 @@ defmodule DevsnorteAdminBot.Moderation.ActionWorker do
 
   defp enforce?(false, _action), do: false
 
+  defp enforce?(mode, %Action{kind: :warn_stickers, group_jid: group}),
+    do: mode in [true, :group_rules] and Policy.live_group?(group)
+
   defp enforce?(_mode, %Action{kind: :warn_member} = action),
     do: StrikeWarnings.eligible?(action.group_jid, action.member_id, action.message_id)
 
+  defp enforce?(:group_rules, %Action{group_jid: group} = action) do
+    Policy.live_group?(group) and enforce?(true, action)
+  end
+
   defp enforce?(mode, %Action{kind: :delete_message, group_jid: group} = action) do
     case Repo.preload(action, :message).message do
-      %{kind: kind, group_jid: ^group} when kind in [:sound_sticker, :voice_note] ->
+      %{kind: kind, group_jid: ^group} when kind in [:sound_sticker, :voice_note, :audio] ->
         Policy.live_group?(group) and
           (mode in [true, :group_media] or (mode == :sound_stickers and kind == :sound_sticker))
 

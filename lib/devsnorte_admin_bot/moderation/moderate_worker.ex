@@ -35,12 +35,12 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorker do
     do: finish(message, :skipped)
 
   defp classify_pending(%Message{kind: kind} = message, job)
-       when kind in [:sound_sticker, :voice_note] do
+       when kind in [:sound_sticker, :voice_note, :audio, :group_status, :pdf] do
     if Policy.live_group?(message.group_jid) do
       verdict = %{
         "violation" => true,
-        "category" => Atom.to_string(kind),
-        "confidence" => "high",
+        "category" => if(kind == :pdf, do: "piracy", else: Atom.to_string(kind)),
+        "confidence" => if(kind == :pdf, do: "low", else: "high"),
         "reason_pt" => media_reason(kind)
       }
 
@@ -56,6 +56,14 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorker do
   defp classify_pending(message, job), do: route(message, Moderation.list_media(message.id), job)
 
   defp media_reason(:sound_sticker), do: "Figurinha com som no grupo."
+
+  defp media_reason(:group_status),
+    do: "Status no grupo. Verifique se houve autorização dos admins."
+
+  defp media_reason(:pdf),
+    do: "PDF sem legenda. Confira se o material é gratuito e a distribuição é autorizada."
+
+  defp media_reason(:audio), do: "Arquivo de áudio no grupo."
   defp media_reason(:voice_note), do: "Mensagem de voz no grupo."
 
   defp route(message, [], job) do

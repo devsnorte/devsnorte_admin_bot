@@ -439,7 +439,7 @@ func (b *bridge) build(ctx context.Context, e *events.Message) (msg inboundMessa
 		return msg, false
 	}
 	var media []inboundMedia
-	if !e.IsEdit && kind != "sound_sticker" {
+	if !e.IsEdit && kind != "sound_sticker" && kind != "group_status" {
 		media = fetchMedia(ctx, id, content, b.download, b.slice)
 	}
 	return inboundMessage{

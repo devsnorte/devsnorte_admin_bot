@@ -34,7 +34,7 @@ defmodule DevsnorteAdminBot.Rankings do
   def eligible_messages(group) do
     from m in Message,
       where: m.group_jid == ^group and not m.awaiting_original,
-      where: m.kind not in [:voice_note, :sound_sticker],
+      where: m.kind not in [:voice_note, :sound_sticker, :audio, :group_status],
       where: m.status == :ok or (m.sender_is_admin == true and m.status == :skipped),
       where: m.kind != :text or fragment("trim(coalesce(?, ''), char(9,10,13,32)) != ''", m.text)
   end

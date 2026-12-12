@@ -56,6 +56,10 @@ defmodule DevsnorteAdminBotWeb.Layouts do
         <strong>Regra do Devs Norte</strong>
         Mensagens de voz e figurinhas com som de membros geram uma infração e são apagadas.
       </p>
+      <p :if={@enforcement == :group_rules && @section != :ranking} class="banner-warn">
+        <strong>Moderação ativa no Devs Norte</strong>
+        Três infrações em 90 dias, divulgação de apostas ou reincidência em spam de figurinhas geram remoção.
+      </p>
       <.bridge_banner bridge={@bridge} />
       <p :if={msg = Phoenix.Flash.get(@flash, :info)} class="banner-ok" role="status">{msg}</p>
       <p :if={msg = Phoenix.Flash.get(@flash, :error)} class="banner-danger" role="alert">{msg}</p>

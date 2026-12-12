@@ -4,7 +4,9 @@ defmodule DevsnorteAdminBot.Moderation.Action do
   alias DevsnorteAdminBot.Moderation.{Member, Message}
 
   schema "actions" do
-    field :kind, Ecto.Enum, values: [:delete_message, :remove_member, :warn_member]
+    field :kind, Ecto.Enum,
+      values: [:delete_message, :remove_member, :warn_member, :warn_stickers]
+
     field :group_jid, :string
     field :status, Ecto.Enum, values: [:pending, :done, :skipped, :failed], default: :pending
     field :error, :string

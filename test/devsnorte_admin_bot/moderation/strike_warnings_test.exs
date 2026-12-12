@@ -29,7 +29,8 @@ defmodule DevsnorteAdminBot.Moderation.StrikeWarningsTest do
       "reason_pt" => "Mensagem de voz"
     }
 
-    assert {:ok, :strike} = Moderation.apply_verdict(msg, nil, verdict, "bot")
+    assert {:ok, outcome} = Moderation.apply_verdict(msg, nil, verdict, "bot")
+    assert outcome in [:strike, :strike_and_ban]
     msg
   end
 

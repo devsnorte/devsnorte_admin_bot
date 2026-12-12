@@ -79,6 +79,17 @@ defmodule DevsnorteAdminBot.Moderation.ActionWorkerTest do
     end)
   end
 
+  test "group rules enforce removals only in Devs Norte", %{member: member} do
+    enforcement(:group_rules)
+    stub_bridge_ok()
+    outside = action(member, :remove_member, group_jid: "outside@g.us")
+    assert :ok = run(outside)
+    assert Repo.reload!(outside).status == :skipped
+    refute_received {:bridge, _, _, _}
+    assert :ok = run(action(member, :remove_member))
+    assert_receive {:bridge, "POST", "/actions/remove", %{"group_jid" => "120363@g.us"}}
+  end
+
   test "enforcement off marks the action skipped without any HTTP", %{member: member} do
     enforcement(false)
     stub_bridge_flunk()

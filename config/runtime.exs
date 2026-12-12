@@ -29,6 +29,7 @@ if config_env() != :test do
     case System.get_env("ENFORCEMENT") do
       "on" -> true
       "sound_stickers" -> :sound_stickers
+      "group_rules" -> :group_rules
       "group_media" -> :group_media
       _ -> false
     end

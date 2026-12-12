@@ -106,6 +106,9 @@ defmodule DevsnorteAdminBotWeb.Components do
     """
   end
 
+  defp message_kind(:group_status), do: "Status no grupo"
+  defp message_kind(:pdf), do: "Documento PDF"
+  defp message_kind(:audio), do: "Arquivo de áudio"
   defp message_kind(:voice_note), do: "Mensagem de voz"
   defp message_kind(:sound_sticker), do: "Figurinha com som"
   defp message_kind(:sticker), do: "Figurinha"
@@ -141,6 +144,7 @@ defmodule DevsnorteAdminBotWeb.Components do
   defp status_label(:error), do: "erro"
 
   def kind_label(:delete_message), do: "apagar mensagem"
+  def kind_label(:warn_stickers), do: "aviso privado por spam de figurinhas"
   def kind_label(:warn_member), do: "aviso privado de infrações"
   def kind_label(:remove_member), do: "remover membro"
 
@@ -150,6 +154,8 @@ defmodule DevsnorteAdminBotWeb.Components do
     do: category_label(Atom.to_string(category))
 
   def category_label("sound_sticker"), do: "Figurinha com som"
+  def category_label("group_status"), do: "Status no grupo"
+  def category_label("audio"), do: "Arquivo de áudio"
   def category_label("voice_note"), do: "Mensagem de voz"
   def category_label("piracy"), do: "Pirataria"
   def category_label("sales"), do: "Vendas"

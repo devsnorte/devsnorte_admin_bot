@@ -8,7 +8,20 @@ defmodule DevsnorteAdminBot.Moderation.Message do
   schema "messages" do
     field :group_jid, :string
     field :sender_is_admin, :boolean
-    field :kind, Ecto.Enum, values: [:text, :image, :sticker, :sound_sticker, :voice_note, :other]
+
+    field :kind, Ecto.Enum,
+      values: [
+        :text,
+        :image,
+        :sticker,
+        :sound_sticker,
+        :voice_note,
+        :audio,
+        :group_status,
+        :pdf,
+        :other
+      ]
+
     field :text, :string
     field :sent_at, :utc_datetime
     field :edited_at, :utc_datetime_usec

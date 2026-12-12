@@ -48,7 +48,7 @@ defmodule DevsnorteAdminBot.Moderation.StrikeWarnings do
   end
 
   defp enabled?(group),
-    do: Policy.enforcement() in [true, :group_media] and Policy.live_group?(group)
+    do: Policy.enforcement() in [true, :group_media, :group_rules] and Policy.live_group?(group)
 
   def text do
     limit = Policy.strike_limit()
