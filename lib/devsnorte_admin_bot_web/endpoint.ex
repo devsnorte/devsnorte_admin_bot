@@ -13,6 +13,14 @@ defmodule DevsnorteAdminBotWeb.Endpoint do
     secure: Application.compile_env(:devsnorte_admin_bot, :secure_session_cookie, false)
   ]
 
+  # Phoenix dispatches sockets before the endpoint's first declared plug.
+  def call(conn, opts) do
+    case DevsnorteAdminBotWeb.PortalHost.restrict(conn) do
+      %{halted: true} = halted -> halted
+      allowed -> super(allowed, opts)
+    end
+  end
+
   socket "/live", Phoenix.LiveView.Socket,
     websocket: [connect_info: [session: @session_options]],
     longpoll: [connect_info: [session: @session_options]]

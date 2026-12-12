@@ -74,6 +74,25 @@ defmodule DevsnorteAdminBotWeb.PortalTest do
     assert get(signed, "/infracoes").resp_body =~ "Peça seu código"
   end
 
+  test "dedicated host serves only member routes and their assets", %{conn: conn} do
+    key = :portal_host
+    old = Application.get_env(:devsnorte_admin_bot, key)
+    on_exit(fn -> Application.put_env(:devsnorte_admin_bot, key, old) end)
+    Application.put_env(:devsnorte_admin_bot, key, "portal.example.org")
+    public = %{conn | host: "portal.example.org"}
+    assert redirected_to(get(public, "/")) == "/infracoes"
+    assert get(public, "/infracoes").status == 200
+    assert get(public, "/app.css").status == 200
+    assert get(public, "/fonts/work-sans-latin.woff2").status == 200
+
+    for path <- ["/review", "/members/1", "/media/a/0", "/live/websocket", "/healthz"] do
+      assert get(public, path).status == 404
+    end
+
+    assert post(public, "/bridge/messages", %{}).status == 404
+    assert get(login(public, member()), "/infracoes").resp_body =~ "Nenhuma infração"
+  end
+
   test "admin access remains separate from the public page", %{conn: conn} do
     original = Application.fetch_env!(:devsnorte_admin_bot, :access)
     on_exit(fn -> Application.put_env(:devsnorte_admin_bot, :access, original) end)

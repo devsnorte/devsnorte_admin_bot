@@ -30,6 +30,7 @@ if config_env() in [:test, :dev] do
 end
 
 # Secrets come from the environment (.env via direnv locally). Never commit them.
+config :devsnorte_admin_bot, :portal_host, System.get_env("PORTAL_HOST")
 config :devsnorte_admin_bot, :bot_phone, System.get_env("BOT_PHONE", "")
 
 if config_env() != :test do
