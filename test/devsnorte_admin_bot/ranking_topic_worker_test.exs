@@ -1,5 +1,5 @@
 defmodule DevsnorteAdminBot.RankingTopicWorkerTest do
-  use DevsnorteAdminBot.DataCase, async: true
+  use DevsnorteAdminBot.DataCase, async: false
   import DevsnorteAdminBot.ModerationFixtures
   alias DevsnorteAdminBot.{Moderation, Rankings, RankingTopicWorker}
   alias DevsnorteAdminBot.Moderation.{Action, Infringement, Message}

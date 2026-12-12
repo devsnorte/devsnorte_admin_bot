@@ -1,5 +1,5 @@
 defmodule DevsnorteAdminBot.Moderation.SchemaTest do
-  use DevsnorteAdminBot.DataCase, async: true
+  use DevsnorteAdminBot.DataCase, async: false
 
   alias DevsnorteAdminBot.Moderation.{Action, Infringement, Member, Message}
 

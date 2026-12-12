@@ -1,22 +1,36 @@
-# DevsnorteAdminBot
+# Devs Norte Admin Bot
 
-To start your Phoenix server:
+Bot de moderação do WhatsApp da comunidade Devs Norte. O painel Phoenix permite revisar mensagens, consultar infrações e acompanhar o ranking do grupo.
 
-* Run `mix setup` to install and setup dependencies
-* Start Phoenix endpoint with `mix phx.server` or inside IEx with `iex -S mix phx.server`
+## Rodar localmente
 
-Now you can visit [`localhost:4000`](http://localhost:4000) from your browser.
+Com Elixir e Erlang instalados, execute na raiz do projeto
 
-Ready to run in production? Please [check our deployment guides](https://phoenix.hexdocs.pm/deployment.html).
+```sh
+mix setup
+mix phx.server
+```
 
-## Learn more
+Abra [localhost:4000](http://localhost:4000). O painel local funciona sem conectar o WhatsApp. Mantenha o acesso restrito à sua máquina, pois a autenticação fica desativada em desenvolvimento.
 
-* Official website: https://www.phoenixframework.org/
-* Guides: https://phoenix.hexdocs.pm/overview.html
-* Docs: https://phoenix.hexdocs.pm
-* Forum: https://elixirforum.com/c/phoenix-forum
-* Source: https://github.com/phoenixframework/phoenix
+Para receber mensagens, configure a [integração com WhatsApp](bridge/README.md) e as variáveis de [ambiente](.env.example). Comece com `ENFORCEMENT=off` em um grupo de teste. A simulação ainda pode enviar conteúdo aos provedores de IA e gerar custos.
 
-## License
+## Como uma mensagem é moderada
 
-The bot is licensed under the [MIT License](LICENSE). The bundled Work Sans font has its [own license](priv/static/fonts/work-sans-LICENSE.txt).
+1. A integração em Go envia a mensagem ao Phoenix. [Moderation](lib/devsnorte_admin_bot/moderation.ex) registra a entrega no SQLite, verifica sequências de figurinhas e agenda a classificação no Oban.
+2. [ModerateWorker](lib/devsnorte_admin_bot/moderation/moderate_worker.ex) aplica as regras diretas de mídia. Imagens e textos sinalizados na triagem seguem para o modelo com até 50 mensagens anteriores do grupo.
+3. [Policy](lib/devsnorte_admin_bot/moderation/policy.ex) define o resultado do veredito. Vendas e Status do grupo passam por revisão para conferir a autorização dos admins.
+4. [ActionWorker](lib/devsnorte_admin_bot/moderation/action_worker.ex) verifica o modo de execução antes de apagar mensagens, enviar avisos ou remover membros.
+
+Consulte o [mapa do código](docs/CODEBASE_MAP.md) e o [guia de implantação](deploy/README.md) para mais detalhes.
+
+## Verificar mudanças
+
+```sh
+mix precommit
+(cd bridge && go test ./...)
+```
+
+## Licença
+
+O bot usa a [licença MIT](LICENSE). A fonte Work Sans tem [licença própria](priv/static/fonts/work-sans-LICENSE.txt).

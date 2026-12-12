@@ -93,7 +93,7 @@ Return values are `:new`, `:duplicate`, `:edited` or `:edit_ignored`.
 
 1. Strike count.
 2. `decide/4`, which wraps `Policy` and downgrades to `:review` when the sender's admin status is unknown.
-3. A compare-and-set message update (`guarded_update`, which requires status pending and the same text).
+3. A compare-and-set message update (`guarded_update`, which requires pending status and the same revision).
 4. The infringement row.
 5. Action rows and their `ActionWorker` jobs.
 
@@ -127,7 +127,7 @@ A stale compare-and-set rolls all of it back and returns `{:ok, :stale}`.
 `Policy` is pure. Clause order matters:
 
 1. `violation == false` gives `:none`.
-2. `sales` without `"confirmed_by"` gives `:review`.
+2. `sales` or `group_status` without `"confirmed_by"` gives `:review`.
 3. Confidence other than `high` gives `:review`.
 4. Category `none` gives `:review`.
 5. `bet` gives `:ban`.
@@ -151,6 +151,7 @@ The judge is provider-agnostic. Each provider implements `complete(system, user,
 
 - **Prompt:** `@system` is in Portuguese and has 5 rules.
   - IPTV counts as `piracy`, not `sales`.
+  - The optional `<contexto>` block contains up to 50 earlier excerpts from this group, each limited to 400 characters, with speaker labels and relative times.
   - The message goes inside `<mensagem>` tags, with `<` and `>` escaped to `‹` and `›`.
 - **Verdict:** `{violation, category, confidence, reason_pt}`, checked by `validate/1`.
 - **OpenAI adapter:**
@@ -162,17 +163,18 @@ The judge is provider-agnostic. Each provider implements `complete(system, user,
   - It requires `stop_reason == "end_turn"`.
 
 ### Workers
+- **`sticker_spam.ex`** runs during ingestion, before the worker. The third consecutive silent sticker triggers a private warning. A new sequence of three within 90 days of delivery triggers removal. A different message type from the sender or a ten-minute pause resets the count.
 - **`moderate_worker.ex`** uses the `moderation` and `media_rules` queues (one worker each, 10 attempts).
   - It does nothing unless the message is `:pending`.
   - Admin senders are marked `:skipped`.
-  - In the configured Devs Norte group, each member voice note or sound sticker records one strike and queues deletion on its first delivery. Unknown roles go to review.
+  - In the configured Devs Norte group, voice notes, audio attachments and sound stickers incur a strike. Group Status posts and PDFs without captions go to review. Unknown admin status sends potential penalties to review.
   - Remaining content takes these paths:
     - **No media:** blank text is skipped. Otherwise Screen runs, and if it flags the message, Judge runs.
     - **Has media:** Judge runs on the text plus the images. Jev is skipped and `screen` stays nil.
   - Errors cause a retry. Only the final attempt marks the message `:error`, so a failure never punishes or marks a message ok.
 - **`action_worker.ex`** runs on queue `actions` (concurrency 1, 5 attempts).
   - If enforcement is off, the action is marked `:skipped`.
-  - Enabled actions call `Bridge.delete_message/3` or `Bridge.remove_member/2` according to the enforcement mode and group.
+  - Enabled actions call `Bridge.delete_message/3`, `Bridge.warn_member/4` or `Bridge.remove_member/2` according to the enforcement mode and group.
   - A successful remove marks the member `:removed` in the same transaction.
   - After the final attempt the action is marked `:failed`. It can be retried from the Activity page.
 
@@ -192,7 +194,7 @@ The judge is provider-agnostic. Each provider implements `complete(system, user,
 | File | Purpose |
 |------|---------|
 | `main.go` | Subcommands `link` (QR, or a pairing code with `PAIR_PHONE`; waits for Connected and OfflineSyncCompleted), `groups`, and `serve`. `handleMessage` filters non-group, unwatched and `IsFromMe` messages. Edits are forwarded under the original id with no media. |
-| `extract.go` | `extract` returns (kind, text, ok) for text, image, sticker, sound sticker, push-to-talk voice note, GIF and captioned video or document. Everything else is dropped. Also `resolvePhone` (LID to phone) and `parseWatchGroups`. |
+| `extract.go` | `extract` returns (kind, text, ok) for supported posts. It forwards metadata for posts that reset sticker sequences and drops protocol events and reactions. Also `resolvePhone` (LID to phone) and `parseWatchGroups`. |
 | `forward.go` | Signed POST. Backoff from 1s to 60s, 10 attempts, then LOST. Never follows redirects. 4xx other than 408 or 429 is permanent. |
 | `api.go` | `/health`, `/actions/delete` (`BuildRevoke`), `/actions/remove`. HMAC check, in-memory replay cache, 64 KiB body cap, watched-group check. |
 | `admins.go` | Admin cache with a 10 minute TTL. `isAdmin` returns `*bool`, where nil means unknown. Invalidated on `GroupInfo` and reconnect. |
@@ -222,17 +224,19 @@ sequenceDiagram
     B->>P: POST /bridge/messages (HMAC)
     P->>M: ingest/1
     M->>MW: enqueue (same Multi)
-    MW->>J: Screen (text only) → Judge if flagged / Judge(text, images) if media
+    opt Content requiring model classification
+        MW->>J: Screen text first. Judge flagged text or images with context.
+    end
     MW->>M: finish(:ok) or apply_verdict/4
     M->>AW: enqueue per action (same txn)
-    AW->>B: POST /actions/delete|remove (HMAC) when ENFORCEMENT=on
-    B->>WA: revoke / remove participant
+    AW->>B: POST /actions/delete, /actions/remove or /actions/warn when enabled
+    B->>WA: delete, remove or warn
 ```
 
 ### Media
 - **Bridge.** It handles images, stickers (static or animated) and WhatsApp GIFs (mp4 with `gifPlayback`), up to 5 MiB raw. Animated media is sliced into at most 3 JPEG frames. Media is sent as `"media": [{mime, data}]`, on new messages only.
 - **Phoenix.** It stores the media in `message_media`. Edits keep the original media, so an edited image is re-judged with the original image plus the new text.
-- **Unmoderated case.** If a message has no extractable media and no text, it is marked `:skipped` and never moderated. This covers oversized files, undecodable files, and the case where ffmpeg is missing.
+- **Unmoderated case.** If no direct media rule applies and the message has no extractable media or text, it is marked `:skipped` and never moderated. This covers oversized files, undecodable files, and the case where ffmpeg is missing.
 
 ## DB Schema (SQLite)
 
@@ -254,8 +258,8 @@ sequenceDiagram
 | Variable | Meaning |
 |---|---|
 | `PHX_SERVER`, `PORT`, `PHX_HOST`, `SECRET_KEY_BASE`, `DATABASE_PATH`, `POOL_SIZE`, `DNS_CLUSTER_QUERY` | Standard Phoenix settings. |
-| `ENFORCEMENT` | `group_media` deletes voice notes and sound stickers, `sound_stickers` deletes sound stickers, and `on` enables all policies. `off` simulates actions. |
-| `LIVE_GROUP_JID` | Exact Devs Norte group ID for voice notes and sound stickers. |
+| `ENFORCEMENT` | `group_rules` enforces all policies in the configured group. `group_media` deletes audio and sound stickers, `sound_stickers` deletes sound stickers, and `on` enables all policies. `off` simulates actions. |
+| `LIVE_GROUP_JID` | Group ID targeted by `group_rules` and the direct media rules. |
 | `JUDGE_PROVIDER` | `openai` (the default) or `anthropic`. Any other value raises. |
 | `JUDGE_MODEL` | Optional model override. |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `TYPESAFE_API_KEY` | Provider keys. |
