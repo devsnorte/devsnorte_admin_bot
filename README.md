@@ -16,3 +16,7 @@ Ready to run in production? Please [check our deployment guides](https://phoenix
 * Docs: https://phoenix.hexdocs.pm
 * Forum: https://elixirforum.com/c/phoenix-forum
 * Source: https://github.com/phoenixframework/phoenix
+
+## License
+
+The bot is licensed under the [MIT License](LICENSE). The bundled Work Sans font has its [own license](priv/static/fonts/work-sans-LICENSE.txt).
