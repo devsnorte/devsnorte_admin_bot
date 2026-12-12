@@ -8,7 +8,11 @@ import Config
 config :devsnorte_admin_bot, DevsnorteAdminBot.Repo,
   database: Path.expand("../devsnorte_admin_bot_test.db", __DIR__),
   pool_size: 5,
+  queue_target: 1_000,
   pool: Ecto.Adapters.SQL.Sandbox
+
+# LiveView async assigns and Ecto preloads may share a sandbox connection on busy hosts.
+config :ex_unit, assert_receive_timeout: 2_000
 
 # We don't run a server during test. If one is required,
 # you can enable the server option below.
