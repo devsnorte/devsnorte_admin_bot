@@ -64,7 +64,7 @@ defmodule DevsnorteAdminBotWeb.HardeningTest do
     assert {:error, :not_failed} = Moderation.retry_action(automatic.id, "admin")
   end
 
-  test "retention is read-only and preserves open requests" do
+  test "retention preview is read-only and preserves open requests" do
     m = member()
     old = DateTime.add(DateTime.utc_now(:second), -200, :day)
     msg = message(m, %{updated_at: old, status: :violation})
@@ -77,6 +77,25 @@ defmodule DevsnorteAdminBotWeb.HardeningTest do
 
     assert Redactor.clean("email a@b.com telefone +55 91 99999-9999") ==
              "email [email] telefone [contato]"
+  end
+
+  test "operations reports the latest cleanup without leaking content", %{conn: conn} do
+    original = Retention.enabled?()
+    on_exit(fn -> Application.put_env(:devsnorte_admin_bot, :retention_enabled, original) end)
+    Application.put_env(:devsnorte_admin_bot, :retention_enabled, true)
+
+    message(member(), %{
+      status: :ok,
+      updated_at: DateTime.add(DateTime.utc_now(:second), -8, :day),
+      text: "texto sensível"
+    })
+
+    assert :ok = perform_job(Retention, %{})
+    assert {:ok, _, html} = live(conn, "/operations")
+    assert html =~ "Limpeza automática de conteúdo"
+    assert html =~ "Última limpeza"
+    refute html =~ "texto sensível"
+    refute html =~ "Simulação de retenção"
   end
 
   test "codes are superseded and sessions revocable" do

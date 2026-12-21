@@ -6,11 +6,30 @@ Para rodar uma chave HMAC de cada vez, configure a antiga como `BRIDGE_PREVIOUS_
 
 Cloudflare Access controla a entrada. Quem passa pela política recebe administração por padrão. Configure exceções por e-mail em listas separadas por vírgulas. `ACCESS_READERS` permite apenas indicadores e tem prioridade. `ACCESS_MODERATORS` permite revisar sem banir manualmente ou reenviar ações. Antes de ampliar a política do Access, publique as exceções. Configure `PORTAL_PROXY_IP` apenas para um proxy confiável que substitui o cabeçalho CF-Connecting-IP.
 
-Em `/operations`, confira a simulação de retenção, falhas e quarentena. Casos em aberto ficam protegidos. O processo periódico limpa credenciais vencidas e nonces. Não há expurgo automático do histórico. Para estimativas de custo, informe as tarifas `OPENAI_INPUT_USD_PER_MILLION`, `OPENAI_OUTPUT_USD_PER_MILLION` ou as equivalentes com prefixo `ANTHROPIC`. Revise manualmente ações sem confirmação e alertas de reparação antes de repetir qualquer efeito no WhatsApp.
+Em `/operations`, confira a retenção, falhas e quarentena. O processo periódico limpa credenciais vencidas e nonces. Para estimativas de custo, informe as tarifas `OPENAI_INPUT_USD_PER_MILLION`, `OPENAI_OUTPUT_USD_PER_MILLION` ou as equivalentes com prefixo `ANTHROPIC`. Revise manualmente ações sem confirmação e alertas de reparação antes de repetir qualquer efeito no WhatsApp.
 
 O timer `devsnorte-backup.timer` cria cópias age dos volumes no Oak às 03h30 UTC. O arquivo contém imagens de discos ativos. Verifique a restauração de cada cópia necessária com SQLite quick_check, incluindo os arquivos WAL. A chave de recuperação fica fora do Oak. Nunca versionar diretórios de credenciais.
 
 Para baixar o backup pelo Mac, defina `OAK_SSH_HOST` no ambiente privado que executa `deploy/pull-backup-mac.sh`.
+
+## Retenção de conteúdo
+
+Em produção, defina `RETENTION=on` no Phoenix e publique a versão para aplicar a limpeza ao histórico existente e às novas mensagens. Com outro valor ou sem a variável, o painel exibe apenas a simulação. A opção é independente de `ENFORCEMENT` e `AUTO_BAN`. A pausa das remoções do grupo permanece em vigor no Oak.
+
+O Oban verifica a base na inicialização e a cada hora. O painel `/operations` mostra a quantidade e o tamanho do conteúdo vencido, além da última execução concluída. Cada execução registra apenas um total no histórico de auditoria. A limpeza é irreversível na base ativa. Uma alteração de configuração só vale após reiniciar o Phoenix.
+
+| Conteúdo | Prazo |
+| --- | --- |
+| Mídias de mensagens liberadas ou ignoradas sem infração | 24 horas |
+| Textos, legendas e avaliações dessas mensagens | 7 dias |
+| Conteúdo, avaliações e justificativas de mensagens com infração | 120 dias |
+| Pedido de revisão, cópia antiga e resposta | 180 dias após a decisão |
+
+O prazo das mensagens parte de `messages.updated_at`. A limpeza preserva esse horário. Revisões abertas, classificações incompletas ou com erro e ações pendentes, em execução ou com falha impedem a exclusão do conteúdo associado. Verifique as pendências regularmente. Depois da resolução, o próximo ciclo reavalia os prazos.
+
+Permanecem os cadastros, identificadores, datas, classificações do ranking, decisões e registros de ações. Backups, a fila de entregas da bridge, o WhatsApp e os provedores externos ficam fora da limpeza da base Phoenix. Após uma restauração, confirme a execução da limpeza antes de liberar o painel. O arquivo local de backups precisa de uma política própria.
+
+O aviso público em `/infracoes/privacidade` usa o mesmo domínio do portal e dispensa código. Confira se o túnel permite esse caminho e se `/review` continua inacessível no domínio público.
 
 # Deploy on Oak
 

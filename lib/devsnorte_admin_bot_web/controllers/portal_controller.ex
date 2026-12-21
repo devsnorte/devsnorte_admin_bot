@@ -1,6 +1,6 @@
 defmodule DevsnorteAdminBotWeb.PortalController do
   use DevsnorteAdminBotWeb, :controller
-  alias DevsnorteAdminBot.{Moderation, Portal}
+  alias DevsnorteAdminBot.{Moderation, Portal, Privacy.Retention}
 
   plug :no_store
   plug :limit when action in [:login, :appeal]
@@ -41,6 +41,18 @@ defmodule DevsnorteAdminBotWeb.PortalController do
       portal: true,
       whatsapp: whatsapp,
       items: items
+    )
+  end
+
+  def privacy(conn, _) do
+    provider = Application.fetch_env!(:devsnorte_admin_bot, :judge)[:provider]
+
+    render(conn, :privacy,
+      page_title: "Privacidade no Devs Norte",
+      portal: true,
+      periods: Retention.periods(),
+      retention_enabled: Retention.enabled?(),
+      judge: if(provider == :anthropic, do: "Anthropic", else: "OpenAI")
     )
   end
 

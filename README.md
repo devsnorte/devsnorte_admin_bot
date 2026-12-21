@@ -23,6 +23,12 @@ A página mostra as infrações vinculadas aos identificadores da conta no Whats
 
 Consulte a [configuração do portal](deploy/README.md#portal-do-membro) para habilitar o comando.
 
+## Privacidade
+
+O aviso em `/infracoes/privacidade` é público e dispensa código. Ele explica quais dados o bot recebe, o uso de IA, o ranking, o acesso da moderação e como pedir ajuda. A página reflete a configuração de limpeza da instalação.
+
+Em produção, `RETENTION=on` ativa a [limpeza de conteúdo](lib/devsnorte_admin_bot/privacy/retention.ex) na inicialização e a cada hora. Acompanhe a prévia e a última execução em `/operations`. Consulte os [prazos e exceções](deploy/README.md#retenção-de-conteúdo).
+
 ## Como uma mensagem é moderada
 
 1. A integração em Go envia a mensagem ao Phoenix. [Moderation](lib/devsnorte_admin_bot/moderation.ex) registra a entrega no SQLite, verifica sequências de figurinhas e agenda a classificação no Oban.

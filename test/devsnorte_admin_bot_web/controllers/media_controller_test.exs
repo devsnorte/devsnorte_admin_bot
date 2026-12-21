@@ -11,7 +11,7 @@ defmodule DevsnorteAdminBotWeb.MediaControllerTest do
     first = conn |> put_req_header("accept", "image/avif,image/*") |> get(~p"/media/#{msg.id}/0")
     assert response(first, 200) == "jpg"
     assert get_resp_header(first, "content-type") == ["image/jpeg"]
-    assert get_resp_header(first, "cache-control") == ["private"]
+    assert get_resp_header(first, "cache-control") == ["private, no-store"]
     assert get_resp_header(first, "x-content-type-options") == ["nosniff"]
 
     second = get(build_conn(), ~p"/media/#{msg.id}/1")

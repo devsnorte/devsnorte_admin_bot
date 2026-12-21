@@ -15,6 +15,7 @@ defmodule DevsnorteAdminBotWeb.PortalHost do
   end
 
   defp public(conn, method, ["infracoes"]) when method in ["GET", "HEAD"], do: conn
+  defp public(conn, method, ["infracoes", "privacidade"]) when method in ["GET", "HEAD"], do: conn
   defp public(conn, "POST", ["infracoes", action]) when action in ["entrar", "sair"], do: conn
   defp public(conn, "POST", ["infracoes", _, "revisao"]), do: conn
 

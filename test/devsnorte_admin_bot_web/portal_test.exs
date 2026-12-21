@@ -87,7 +87,14 @@ defmodule DevsnorteAdminBotWeb.PortalTest do
     Application.put_env(:devsnorte_admin_bot, key, "portal.example.org")
     public = %{conn | host: "portal.example.org"}
     assert redirected_to(get(public, "/")) == "/infracoes"
-    assert get(public, "/infracoes").status == 200
+    assert get(public, "/infracoes").resp_body =~ ~s(href="/infracoes/privacidade")
+    notice = get(public, "/infracoes/privacidade")
+    assert html_response(notice, 200) =~ "Privacidade no Devs Norte"
+    assert notice.resp_body =~ "em simulação"
+    assert get_resp_header(notice, "cache-control") == ["private, no-store"]
+    refute notice.resp_body =~ "LiveSocket"
+    refute notice.resp_body =~ "portal_code"
+    assert post(public, "/infracoes/privacidade", %{}).status == 404
     assert get(public, "/app.css").status == 200
     assert get(public, "/fonts/work-sans-latin.woff2").status == 200
 
@@ -97,6 +104,35 @@ defmodule DevsnorteAdminBotWeb.PortalTest do
 
     assert post(public, "/bridge/messages", %{}).status == 404
     assert get(login(public, member()), "/infracoes").resp_body =~ "Nenhuma infração"
+  end
+
+  test "privacy is public, reflects the current policy and never exposes session data", %{
+    conn: conn
+  } do
+    original = DevsnorteAdminBot.Privacy.Retention.enabled?()
+    on_exit(fn -> Application.put_env(:devsnorte_admin_bot, :retention_enabled, original) end)
+    Application.put_env(:devsnorte_admin_bot, :retention_enabled, true)
+    owner = member()
+    infringement(owner, %{reason: "ocorrência privada"})
+    signed = login(conn, owner)
+    assert get(signed, "/infracoes").resp_body =~ ~s(href="/infracoes/privacidade")
+    page = get(signed, "/infracoes/privacidade") |> html_response(200)
+
+    for text <- [
+          "24 horas",
+          "7 dias",
+          "120 dias",
+          "180 dias",
+          "TypeSafe",
+          "OpenAI",
+          "Solicitar revisão"
+        ] do
+      assert page =~ text
+    end
+
+    for text <- ["em simulação", owner.jid, owner.name, "ocorrência privada", @code] do
+      refute page =~ text
+    end
   end
 
   test "admin access remains separate from the public page", %{conn: conn} do

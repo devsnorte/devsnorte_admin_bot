@@ -301,3 +301,10 @@ main.portal form { margin-top: .6rem; }
 .portal input { letter-spacing: .08em; text-transform: uppercase; }
 main.portal .btn { background: var(--mast); color: var(--mast-ink); min-height: 3rem; }
 main.portal .btn:hover { background: #205a43; }
+.privacy section { display: grid; gap: .75rem; padding-block-start: .75rem; }
+.privacy dl { margin: .25rem 0; border-block-end: 1px solid var(--line); }
+.privacy dl > div {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1rem;
+  padding-block: .85rem; border-block-start: 1px solid var(--line);
+}
+.privacy dd { margin: 0; color: var(--green); font-weight: 620; font-variant-numeric: tabular-nums; }

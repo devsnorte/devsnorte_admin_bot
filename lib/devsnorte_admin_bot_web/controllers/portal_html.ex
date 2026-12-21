@@ -3,7 +3,7 @@ defmodule DevsnorteAdminBotWeb.PortalHTML do
   import DevsnorteAdminBotWeb.Components
   alias DevsnorteAdminBot.Moderation.Policy
 
-  def index(assigns) do
+  defp portal_header(assigns) do
     ~H"""
     <header class="masthead">
       <div class="masthead-inner portal">
@@ -17,8 +17,17 @@ defmodule DevsnorteAdminBotWeb.PortalHTML do
         </.form>
       </div>
     </header>
+    """
+  end
+
+  def index(assigns) do
+    ~H"""
+    <.portal_header items={@items} />
     <main class="container portal">
       <h1>Minhas infrações</h1>
+      <p>O bot analisa mensagens do grupo para moderar as conversas e calcular o ranking.
+        <.link href={~p"/infracoes/privacidade"}>Veja quais dados usamos e por quanto tempo.</.link>
+      </p>
       <p :if={msg = Phoenix.Flash.get(@flash, :info)} class="banner-ok" role="status">{msg}</p>
       <p :if={msg = Phoenix.Flash.get(@flash, :error)} class="banner-danger" role="alert">{msg}</p>
       <%= if @items do %>
@@ -56,6 +65,98 @@ defmodule DevsnorteAdminBotWeb.PortalHTML do
           </.form>
         </section>
       <% end %>
+    </main>
+    """
+  end
+
+  def privacy(assigns) do
+    ~H"""
+    <.portal_header items={nil} />
+    <main class="container portal privacy">
+      <.link href={~p"/infracoes"}>Minhas infrações</.link>
+      <h1>Privacidade no Devs Norte</h1>
+      <p>
+        A moderação do Devs Norte usa um bot no grupo de WhatsApp para aplicar as regras,
+        analisar pedidos de revisão e calcular o ranking de participação.
+        Mesmo uma mensagem sem infração pode ser armazenada e analisada por inteligência artificial.
+      </p>
+
+      <section>
+        <h2>O que o bot recebe</h2>
+        <p>
+          O bot registra o nome de perfil, o identificador do WhatsApp, o telefone quando disponível,
+          o grupo, a data, o tipo de mensagem e o conteúdo que recebe, como texto, legenda,
+          imagem ou figurinha. Algumas regras usam apenas o tipo de arquivo, como no caso de áudios.
+        </p>
+        <p>
+          Administradores e moderadores com acesso ao painel podem consultar mensagens, mídias,
+          infrações e pedidos de revisão. O ranking diário pode mostrar seu nome e sua pontuação no grupo.
+        </p>
+      </section>
+
+      <section>
+        <h2>Como usamos IA</h2>
+        <p>
+          O Jev da TypeSafe recebe textos para identificar possíveis infrações e classificar assuntos
+          para o ranking, inclusive até seis textos anteriores para entender o assunto.
+          A {@judge} pode receber mensagens sinalizadas, imagens, figurinhas e
+          trechos de até 50 mensagens anteriores do mesmo grupo para avaliar o contexto.
+        </p>
+        <p>
+          Antes do envio, o bot tenta ocultar e-mails, telefones e identificadores do WhatsApp
+          no texto. Nomes, imagens e outros detalhes ainda podem identificar pessoas.
+          Evite compartilhar dados sensíveis no grupo.
+        </p>
+        <p>
+          O bot pode registrar infrações, apagar mensagens do grupo e enviar avisos no privado.
+          <%= if Policy.enforcement() in [true, :group_rules] and Policy.auto_ban?() do %>
+            Pode também remover membros por divulgação de apostas, acúmulo de infrações ou spam de figurinhas.
+          <% else %>
+            As remoções automáticas de membros estão pausadas.
+          <% end %>
+        </p>
+      </section>
+
+      <section>
+        <h2>Por quanto tempo guardamos o conteúdo</h2>
+        <p :if={@retention_enabled}>
+          A cada hora, o bot verifica os prazos e apaga o conteúdo vencido da base de moderação.
+          O prazo começa na última atualização da mensagem no sistema ou na decisão sobre o pedido.
+        </p>
+        <p :if={!@retention_enabled} class="banner-warn">
+          A limpeza automática está desligada. Os prazos abaixo estão em simulação e o conteúdo pode ficar guardado por mais tempo.
+        </p>
+        <dl>
+          <div><dt>Mídias sem infração</dt><dd>{@periods.media_hours} horas</dd></div>
+          <div><dt>Textos e avaliações sem infração</dt><dd>{@periods.text_days} dias</dd></div>
+          <div><dt>Mensagens, mídias e justificativas de infrações</dt><dd>{@periods.evidence_days} dias</dd></div>
+          <div><dt>Texto do pedido de revisão e da resposta</dt><dd>{@periods.appeal_days} dias</dd></div>
+        </dl>
+        <p>
+          Casos em análise, pedidos abertos e ações pendentes ou com falha ficam protegidos até a resolução.
+          O cadastro, os identificadores, as datas, os tipos de mensagem, as pontuações e o histórico de
+          decisões permanecem sem prazo automático de exclusão.
+        </p>
+        <p>
+          Esses prazos valem para a base ativa do bot. A limpeza não apaga conversas no WhatsApp,
+          cópias de segurança, entregas em quarentena ou dados já enviados aos provedores de IA.
+        </p>
+      </section>
+
+      <section>
+        <h2>Como pedir ajuda ou revisão</h2>
+        <p>
+          Para contestar uma infração, envie <strong>/infracoes</strong> no privado do bot.
+          Use o código em <.link href={~p"/infracoes"}>Minhas infrações</.link> e escolha
+          <strong>Solicitar revisão</strong>. A equipe de moderação analisa o pedido.
+        </p>
+        <p>
+          Para consultar, corrigir ou pedir a exclusão de dados, entender uma decisão ou saber com quem
+          compartilhamos informações, abra os dados do grupo no WhatsApp e fale em particular com
+          um administrador do Devs Norte. Não envie códigos de acesso ou documentos no grupo.
+        </p>
+        <a href="https://www.planalto.gov.br/ccivil_03/_ato2015-2018/lei/l13709compilado.htm#art18">Seus direitos na LGPD, arts. 18 a 20</a>
+      </section>
     </main>
     """
   end

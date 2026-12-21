@@ -10,7 +10,7 @@ defmodule DevsnorteAdminBotWeb.MediaController do
          {mime, data} <- Moderation.get_media(message_id, pos) do
       conn
       |> put_resp_content_type(mime, nil)
-      |> put_resp_header("cache-control", "private")
+      |> put_resp_header("cache-control", "private, no-store")
       |> put_resp_header("x-content-type-options", "nosniff")
       |> send_resp(200, data)
     else

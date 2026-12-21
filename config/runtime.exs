@@ -101,7 +101,8 @@ if config_env() == :prod or System.get_env("BRIDGE_COMMAND_KEY") do
   url = System.fetch_env!("BRIDGE_URL")
 
   if byte_size(ingest) < 32 or byte_size(command) < 32 or ingest == command or
-       URI.parse(url).scheme != "https", do: raise("Distinct bridge keys and HTTPS are required")
+       URI.parse(url).scheme != "https",
+     do: raise("Distinct bridge keys and HTTPS are required")
 
   pem = fn name ->
     [entry] = System.fetch_env!(name) |> Base.decode64!() |> :public_key.pem_decode()
@@ -130,6 +131,8 @@ if config_env() == :prod or System.get_env("BRIDGE_COMMAND_KEY") do
 end
 
 if config_env() == :prod do
+  config :devsnorte_admin_bot, :retention_enabled, System.get_env("RETENTION") == "on"
+
   database_path =
     System.get_env("DATABASE_PATH") ||
       raise """
@@ -139,6 +142,7 @@ if config_env() == :prod do
 
   config :devsnorte_admin_bot, DevsnorteAdminBot.Repo,
     database: database_path,
+    secure_delete: :on,
     pool_size: String.to_integer(System.get_env("POOL_SIZE") || "5")
 
   secret_key_base =

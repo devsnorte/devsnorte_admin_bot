@@ -9,6 +9,8 @@ defmodule DevsnorteAdminBotWeb.OperationsLive do
      assign(socket,
        page_title: "Operação",
        stats: Operations.stats(),
+       retention_enabled: Retention.enabled?(),
+       last_run: Retention.last_run(),
        preview: Retention.preview()
      )}
   end
@@ -17,7 +19,11 @@ defmodule DevsnorteAdminBotWeb.OperationsLive do
   def handle_info(:refresh, socket),
     do:
       {:noreply,
-       assign(socket, stats: Operations.stats(), preview: Retention.preview())
+       assign(socket,
+         stats: Operations.stats(),
+         preview: Retention.preview(),
+         last_run: Retention.last_run()
+       )
        |> assign_async(:bridge, fn -> {:ok, %{bridge: DevsnorteAdminBot.Bridge.health()}} end)}
 
   def handle_info({:moderation, :changed}, socket), do: {:noreply, socket}
@@ -48,8 +54,13 @@ defmodule DevsnorteAdminBotWeb.OperationsLive do
         <p :if={@stats.repairs != [] && @role==:admin} class="banner-warn">Confira as ações após anulação · {Enum.join(@stats.repairs,", ")}</p>
       </section>
       <section class="history">
-        <h2>Simulação de retenção</h2>
-        <p>Casos abertos estão protegidos. Nenhum conteúdo será apagado.</p>
+        <h2>{if @retention_enabled, do: "Limpeza automática de conteúdo", else: "Simulação de retenção"}</h2>
+        <p :if={@retention_enabled}>A limpeza roda na inicialização e a cada hora. A lista mostra o que já venceu e aguarda limpeza.</p>
+        <p :if={!@retention_enabled}>A limpeza está desligada. A lista mostra o que seria apagado hoje.</p>
+        <p>Revisões abertas e ações pendentes, em execução ou com falha protegem o conteúdo.</p>
+        <p :if={@last_run}>Última limpeza em {format_time(@last_run.at)} UTC · {@last_run.count} itens processados</p>
+        <p :if={@retention_enabled && !@last_run}>Aguardando a primeira limpeza.</p>
+        <.link href={~p"/infracoes/privacidade"}>Aviso de privacidade dos membros</.link>
         <ul class="feed">
           <li :for={{label,{count,bytes}} <- @preview} class="entry"><strong>{label}</strong><p>{count} registros · {bytes} bytes</p></li>
         </ul>

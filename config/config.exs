@@ -48,6 +48,8 @@ if config_env() == :prod do
     cron: [
       crontab: [
         {"*/5 * * * *", DevsnorteAdminBot.Operations},
+        {"@reboot", DevsnorteAdminBot.Privacy.Retention},
+        {"@hourly", DevsnorteAdminBot.Privacy.Retention},
         {"*/5 #{ranking_hour + 3}-14 * * *", DevsnorteAdminBot.DailyRanking}
       ]
     ]

@@ -29,6 +29,7 @@ defmodule DevsnorteAdminBotWeb.Router do
     pipe_through :browser
 
     get "/infracoes", PortalController, :index
+    get "/infracoes/privacidade", PortalController, :privacy
     post "/infracoes/entrar", PortalController, :login
     post "/infracoes/sair", PortalController, :logout
     post "/infracoes/:id/revisao", PortalController, :appeal
