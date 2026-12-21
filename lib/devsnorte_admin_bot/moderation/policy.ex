@@ -16,12 +16,16 @@ defmodule DevsnorteAdminBot.Moderation.Policy do
 
   def decide(%{"confidence" => c}, _active_strikes) when c != "high", do: :review
   def decide(%{"category" => "none"}, _active_strikes), do: :review
-  def decide(%{"category" => "bet"}, _active_strikes), do: :ban
-
-  def decide(_verdict, active_strikes) do
-    if active_strikes + 1 >= strike_limit(), do: :strike_and_ban, else: :strike
+  def decide(verdict, active_strikes) do
+    cond do
+      not auto_ban?() -> :strike
+      verdict["category"] == "bet" -> :ban
+      active_strikes + 1 >= strike_limit() -> :strike_and_ban
+      true -> :strike
+    end
   end
 
+  def auto_ban?, do: config(:auto_ban)
   def strike_limit, do: config(:strike_limit)
 
   def live_group_jid, do: config(:live_group_jid)

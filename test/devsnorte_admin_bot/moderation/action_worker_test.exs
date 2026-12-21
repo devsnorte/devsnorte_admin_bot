@@ -1,7 +1,8 @@
 defmodule DevsnorteAdminBot.Moderation.ActionWorkerTest do
   use DevsnorteAdminBot.DataCase, async: false
 
-  alias DevsnorteAdminBot.Moderation.{Action, ActionWorker, Member, Message}
+  alias DevsnorteAdminBot.Moderation
+  alias DevsnorteAdminBot.Moderation.{Action, ActionWorker, Infringement, Member, Message}
   alias DevsnorteAdminBot.Signature
 
   @secret "bridge_test_secret"
@@ -100,6 +101,67 @@ defmodule DevsnorteAdminBot.Moderation.ActionWorkerTest do
     refute_received {:bridge, _, _, _}
     assert :ok = run(action(member, :remove_member))
     assert_receive {:bridge, "POST", "/actions/remove", %{"group_jid" => "120363@g.us"}}
+  end
+
+  describe "automatic removals paused" do
+    setup do
+      config = Application.fetch_env!(:devsnorte_admin_bot, :moderation)
+
+      Application.put_env(
+        :devsnorte_admin_bot,
+        :moderation,
+        Keyword.merge(config, enforcement: :group_rules, auto_ban: false)
+      )
+    end
+
+    test "betting and crossing the strike limit still record strikes and delete messages", %{
+      member: member
+    } do
+      stub_bridge_ok()
+
+      for {category, index} <- Enum.with_index(["bet", "conduct", "conduct", "conduct"]) do
+        msg = DevsnorteAdminBot.ModerationFixtures.message(member)
+
+        verdict = %{
+          "category" => category,
+          "confidence" => "high",
+          "violation" => true,
+          "reason_pt" => "Teste"
+        }
+
+        assert {:ok, :strike} = Moderation.apply_verdict(msg, nil, verdict, "bot")
+        assert Repo.aggregate(Infringement, :count) == index + 1
+        assert :ok = run(Repo.get_by!(Action, kind: :delete_message, message_id: msg.id))
+        assert_receive {:bridge, "POST", "/actions/delete", _}
+      end
+
+      assert Repo.get_by!(Action, kind: :warn_member)
+      refute Repo.get_by(Action, kind: :remove_member)
+    end
+
+    test "skips previously queued automatic removals but honors a manual ban", %{member: member} do
+      stub_bridge_flunk()
+
+      strike =
+        DevsnorteAdminBot.ModerationFixtures.infringement(member, %{
+          message_id: "MSG1",
+          category: :bet
+        })
+
+      for removal <- [
+            action(member, :remove_member, source: :verdict, infringement_id: strike.id),
+            action(member, :remove_member, source: :stickers)
+          ] do
+        assert :ok = run(removal)
+        assert Repo.reload!(removal).status == :skipped
+      end
+
+      assert Repo.reload!(member).status == :active
+      stub_bridge_ok()
+      assert {:ok, manual} = Moderation.ban_member(member.id, "admin@x")
+      assert :ok = run(manual)
+      assert_receive {:bridge, "POST", "/actions/remove", _}
+    end
   end
 
   test "enforcement off marks the action skipped without any HTTP", %{member: member} do

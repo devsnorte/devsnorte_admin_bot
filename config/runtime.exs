@@ -65,6 +65,7 @@ if config_env() != :test do
 
   config :devsnorte_admin_bot, :moderation,
     enforcement: enforcement,
+    auto_ban: System.get_env("AUTO_BAN", "on") == "on",
     live_group_jid: String.trim(System.get_env("LIVE_GROUP_JID", ""))
 
   judge_provider =

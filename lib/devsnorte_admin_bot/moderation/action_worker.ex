@@ -163,6 +163,10 @@ defmodule DevsnorteAdminBot.Moderation.ActionWorker do
     Policy.live_group?(group) and enforce?(true, action)
   end
 
+  # A removal may have been queued before the pause, or retried during it.
+  defp enforce?(true, %Action{kind: :remove_member, source: source}),
+    do: source == :manual or Policy.auto_ban?()
+
   defp enforce?(mode, %Action{kind: :delete_message, group_jid: group} = action) do
     case Repo.preload(action, :message).message do
       %{kind: kind, group_jid: ^group} when kind in [:sound_sticker, :voice_note, :audio] ->

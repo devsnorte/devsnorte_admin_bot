@@ -98,6 +98,16 @@ defmodule DevsnorteAdminBot.Moderation.StickerSpamTest do
     assert Repo.get_by!(Action, kind: :remove_member).message_id == third["id"]
   end
 
+  test "pausing automatic bans keeps the warning and skips removal on repeat spam", %{now: now} do
+    config = Application.fetch_env!(:devsnorte_admin_bot, :moderation)
+    Application.put_env(:devsnorte_admin_bot, :moderation, Keyword.put(config, :auto_ban, false))
+    for t <- [-2, -1, 0], do: sticker(now, t)
+    assert [%Action{kind: :warn_stickers}] = Repo.all(Action)
+    Repo.update_all(Action, set: [status: :done, updated_at: now])
+    for t <- [600, 601, 602], do: sticker(now, t)
+    assert [%Action{kind: :warn_stickers, status: :done}] = Repo.all(Action)
+  end
+
   test "the sender's own other messages reset the count even within one second", %{now: now} do
     for kind <- ["text", "image", "other", "voice_note"] do
       sticker(now, 0)

@@ -13,7 +13,7 @@ defmodule DevsnorteAdminBot.Moderation.StickerSpam do
   def text do
     "Olá! No Devs Norte, envie no máximo duas figurinhas seguidas. " <>
       "A sequência termina quando você envia outro tipo de mensagem no grupo ou passa #{@pause_minutes} minutos sem enviar figurinhas. " <>
-      "Se repetir o spam em outra sequência nos próximos #{@warning_days} dias, você será removido do grupo."
+      "Se repetir o spam em outra sequência nos próximos #{@warning_days} dias, você pode ser removido do grupo."
   end
 
   def action(%Message{kind: :sticker, sender_is_admin: false} = message) do
@@ -73,7 +73,7 @@ defmodule DevsnorteAdminBot.Moderation.StickerSpam do
         nil
 
       %{updated_at: delivered} ->
-        if DateTime.after?(first, delivered), do: :remove_member
+        if Policy.auto_ban?() and DateTime.after?(first, delivered), do: :remove_member
     end
   end
 end

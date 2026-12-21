@@ -14,7 +14,9 @@ Para baixar o backup pelo Mac, defina `OAK_SSH_HOST` no ambiente privado que exe
 
 # Deploy on Oak
 
-The Oak deployment runs Phoenix (`devsnorte-admin-bot`) and the WhatsApp bridge (`devsnorte-wa`) on the private Oak network. The `data` and `session` volumes hold the moderation history and the linked device. Open `/activity` on your dashboard host through Cloudflare Access to follow deletions. Oak uses `ENFORCEMENT=group_rules` for the configured `LIVE_GROUP_JID` only. This enables real deletions, private warnings and removals. Keep `group_media` for the limited rollout with no removals. Deploy Phoenix before the bridge so it understands the new message kinds.
+The Oak deployment runs Phoenix (`devsnorte-admin-bot`) and the WhatsApp bridge (`devsnorte-wa`) on the private Oak network. The `data` and `session` volumes hold the moderation history and the linked device. Open `/activity` on your dashboard host through Cloudflare Access to follow deletions. Oak uses `ENFORCEMENT=group_rules` for the configured `LIVE_GROUP_JID` only. Deploy Phoenix before the bridge so it understands the new message kinds.
+
+Oak sets `AUTO_BAN=off` in the Phoenix `oak.toml`. Strikes, message deletions, private warnings and explicit admin removals remain active. The worker skips any pending automatic removals it processes during the pause. To resume automatic removals, set `AUTO_BAN=on` (the default when unset) and redeploy Phoenix. Existing strikes and delivered warnings still count within their original windows. The removal rules below apply when automatic removals are enabled.
 
 - Voice notes, audio attachments and sound stickers each incur one strike. Three active strikes from the same group in 90 days trigger removal. A confirmed betting promotion triggers immediate removal.
 - Sales and native group Status posts require a permission check in the review panel. Dismiss authorized posts. Check captionless PDFs manually for distribution rights. Known admins are exempt.

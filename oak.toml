@@ -7,6 +7,7 @@ dockerfile = "Dockerfile"
 DATABASE_PATH = "/data/moderation.db"
 BRIDGE_URL = "https://devsnorte-wa.internal:8090"
 ENFORCEMENT = "group_rules"
+AUTO_BAN = "off"
 
 [[services]]
 internal_port = 4000

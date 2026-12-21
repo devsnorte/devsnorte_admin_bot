@@ -61,7 +61,11 @@ defmodule DevsnorteAdminBotWeb.Layouts do
       </p>
       <p :if={@enforcement == :group_rules && @section != :ranking} class="banner-warn">
         <strong>Moderação ativa no Devs Norte</strong>
-        Três infrações em 90 dias, divulgação de apostas ou reincidência em spam de figurinhas geram remoção.
+        <%= if DevsnorteAdminBot.Moderation.Policy.auto_ban?() do %>
+          Três infrações em 90 dias, divulgação de apostas ou reincidência em spam de figurinhas geram remoção.
+        <% else %>
+          Remoções automáticas pausadas. Os administradores ainda podem remover membros pelo painel.
+        <% end %>
       </p>
       <.bridge_banner bridge={@bridge} />
       <p :if={msg = Phoenix.Flash.get(@flash, :info)} class="banner-ok" role="status">{msg}</p>

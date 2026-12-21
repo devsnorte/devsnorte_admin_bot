@@ -57,6 +57,22 @@ defmodule DevsnorteAdminBotWeb.DashboardLiveTest do
       refute html =~ "Bridge inacessível"
     end
 
+    test "shows the automatic removal pause while group rules remain active", %{conn: conn} do
+      original = Application.fetch_env!(:devsnorte_admin_bot, :moderation)
+      on_exit(fn -> Application.put_env(:devsnorte_admin_bot, :moderation, original) end)
+
+      Application.put_env(
+        :devsnorte_admin_bot,
+        :moderation,
+        Keyword.merge(original, enforcement: :group_rules, auto_ban: false)
+      )
+
+      html = conn |> open("/") |> render()
+      assert html =~ "Remoções automáticas pausadas"
+      refute html =~ "geram remoção"
+      refute html =~ "Modo de simulação"
+    end
+
     test "red banner when WhatsApp is logged out", %{conn: conn} do
       stub_bridge(%{"connected" => true, "logged_in" => false})
       assert conn |> open("/") |> render() =~ "WhatsApp desconectado — escaneie o QR de novo"
