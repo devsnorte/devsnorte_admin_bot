@@ -251,6 +251,19 @@ defmodule DevsnorteAdminBotWeb.DashboardLiveTest do
       refute has_element?(view, "#review-#{context.id}", "exige confiança acima de 85%")
     end
 
+    test "explains why a confident verdict still needs review", %{conn: conn} do
+      for reason <- ["unclear_reason", "similar_correction", "repeated_insult_corrections"] do
+        review_message(member(), %{
+          verdict: %{"category" => "conduct", "confidence" => 99, "review_reason" => reason}
+        })
+      end
+
+      html = conn |> open("/review") |> render()
+      assert html =~ "Justificativa inconclusiva"
+      assert html =~ "Caso semelhante já descartado ou anulado"
+      assert html =~ "Três ou mais casos de insulto descartados ou anulados"
+    end
+
     test "shows every image of the message as a lazy thumbnail", %{conn: conn} do
       msg =
         member()

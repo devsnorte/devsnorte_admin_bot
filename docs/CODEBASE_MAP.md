@@ -92,7 +92,7 @@ Return values are `:new`, `:duplicate`, `:edited` or `:edit_ignored`.
 **`apply_verdict/4`** runs in one transaction:
 
 1. Strike count.
-2. `decide/4`, which wraps `Policy` and downgrades to `:review` when the sender's admin status is unknown.
+2. `decide/4` applies `Policy` and calls `ReviewFeedback` before automatic penalties. An unknown admin status, an inconclusive explanation or a matching human correction can require review. The local check compares Portuguese keyword groups in AI rationales for earlier messages of the same group, category and kind within seven days. It requires one matching contextual correction or three corrected insult cases. It excludes appeal text. Human confirmation bypasses the check.
 3. A compare-and-set message update (`guarded_update`, which requires pending status and the same revision).
 4. The infringement row.
 5. Action rows and their `ActionWorker` jobs.

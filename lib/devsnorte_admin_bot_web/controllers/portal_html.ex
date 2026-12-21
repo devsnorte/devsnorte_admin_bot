@@ -116,6 +116,12 @@ defmodule DevsnorteAdminBotWeb.PortalHTML do
           a moderação recebe o caso para revisão. As regras por tipo de arquivo são separadas.
         </p>
         <p>
+          O bot compara localmente as justificativas da IA com as de casos que os admins
+          descartaram ou anularam no mesmo grupo. Para isso, considera mensagens dos últimos
+          sete dias. Uma semelhança pode levar o caso à revisão. O texto do seu pedido de
+          revisão fica fora dessa comparação.
+        </p>
+        <p>
           O bot pode registrar infrações, apagar mensagens do grupo e enviar avisos no privado.
           <%= if Policy.enforcement() in [true, :group_rules] and Policy.auto_ban?() do %>
             Pode também remover membros por divulgação de apostas, acúmulo de infrações ou spam de figurinhas.

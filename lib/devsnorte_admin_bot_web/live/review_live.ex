@@ -48,6 +48,12 @@ defmodule DevsnorteAdminBotWeb.ReviewLive do
   end
 
   defp review_reason("admin_status_unknown"), do: "status de admin desconhecido"
+  defp review_reason("unclear_reason"), do: "Justificativa inconclusiva"
+
+  defp review_reason("repeated_insult_corrections"),
+    do: "Três ou mais casos de insulto descartados ou anulados"
+
+  defp review_reason("similar_correction"), do: "Caso semelhante já descartado ou anulado"
   defp review_reason(other), do: other
 
   @impl true

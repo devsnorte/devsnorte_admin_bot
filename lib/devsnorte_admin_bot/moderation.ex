@@ -19,6 +19,7 @@ defmodule DevsnorteAdminBot.Moderation do
     MessageMedia,
     ModerateWorker,
     Policy,
+    ReviewFeedback,
     StickerSpam,
     StrikeWarnings
   }
@@ -259,8 +260,7 @@ defmodule DevsnorteAdminBot.Moderation do
     |> run_verdict()
   end
 
-  # `downgrade?` is false only for a review an admin confirmed: the unknown-admin downgrade
-  # exists to ask a human, and the human has answered.
+  # A human confirmation resolves the review, even when the original uncertainty remains.
   defp verdict_steps(multi, message, screen, verdict, actor, downgrade?) do
     multi
     |> Multi.run(:decision, fn _repo, _changes ->
@@ -298,20 +298,16 @@ defmodule DevsnorteAdminBot.Moderation do
     end
   end
 
-  # Policy stays pure. If we cannot tell whether the sender is an admin, a punishing outcome
-  # becomes :review (a human decides) and the verdict records why.
-  defp decide(%Message{sender_is_admin: nil}, verdict, strikes, true) do
-    case Policy.decide(verdict, strikes) do
-      outcome when outcome in [:strike, :strike_and_ban, :ban] ->
-        {:review, Map.put(verdict, "review_reason", "admin_status_unknown")}
+  defp decide(message, verdict, strikes, downgrade?) do
+    outcome = Policy.decide(verdict, strikes)
 
-      outcome ->
-        {outcome, verdict}
+    with true <- downgrade? and outcome in [:strike, :strike_and_ban, :ban],
+         reason when is_binary(reason) <- ReviewFeedback.reason(message, verdict) do
+      {:review, Map.put(verdict, "review_reason", reason)}
+    else
+      _ -> {outcome, verdict}
     end
   end
-
-  defp decide(_message, verdict, strikes, _downgrade?),
-    do: {Policy.decide(verdict, strikes), verdict}
 
   defp active_strike_count(message) do
     cutoff = strike_cutoff()

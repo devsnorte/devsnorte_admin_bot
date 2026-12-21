@@ -34,7 +34,10 @@ Em produção, `RETENTION=on` ativa a [limpeza de conteúdo](lib/devsnorte_admin
 1. A integração em Go envia a mensagem ao Phoenix. [Moderation](lib/devsnorte_admin_bot/moderation.ex) registra a entrega no SQLite, verifica sequências de figurinhas e agenda a classificação no Oban.
 2. [ModerateWorker](lib/devsnorte_admin_bot/moderation/moderate_worker.ex) aplica as regras diretas de mídia. Para avaliar imagens e textos sinalizados, o bot seleciona até 50 trechos do mesmo grupo desde a meia-noite de Belém. Mantém as 40 falas mais recentes e prioriza, nas demais, termos em comum e mensagens do mesmo autor.
 3. [Policy](lib/devsnorte_admin_bot/moderation/policy.ex) só permite exclusão automática por IA quando a confiança estimada supera 85% e há evidência na própria mensagem. As demais suspeitas ficam em **Revisão**, sem infração ou exclusão automática. Vendas e Status do grupo sempre exigem confirmação dos admins.
-4. [ActionWorker](lib/devsnorte_admin_bot/moderation/action_worker.ex) verifica o modo de execução antes de apagar mensagens, enviar avisos ou remover membros.
+4. [ReviewFeedback](lib/devsnorte_admin_bot/moderation/review_feedback.ex) encaminha justificativas inconclusivas para revisão. Também compara as justificativas da IA com as de mensagens dos últimos sete dias que os admins descartaram ou anularam no mesmo grupo, categoria e tipo de mensagem. A comparação é local e exclui o texto dos pedidos de revisão.
+5. [ActionWorker](lib/devsnorte_admin_bot/moderation/action_worker.ex) verifica o modo de execução antes de apagar mensagens, enviar avisos ou remover membros.
+
+Se as justificativas apontarem o mesmo contexto de humor, citação, discussão técnica ou notícia, uma correção anterior basta para pedir revisão. Para suspeitas de insulto, o bot exige três correções anteriores. Essa última regra não se aplica quando a justificativa aponta também ameaça, assédio ou discriminação.
 
 Consulte o [mapa do código](docs/CODEBASE_MAP.md) e o [guia de implantação](deploy/README.md) para mais detalhes.
 
