@@ -2,6 +2,7 @@ defmodule DevsnorteAdminBotWeb.ReviewLive do
   use DevsnorteAdminBotWeb, :live_view
 
   alias DevsnorteAdminBot.Moderation
+  alias DevsnorteAdminBot.Moderation.Policy
 
   @impl true
   def mount(_params, _session, socket),
@@ -92,6 +93,12 @@ defmodule DevsnorteAdminBotWeb.ReviewLive do
             <strong>{category_label(item.verdict["category"])}</strong>
             <span class="muted">Confiança {confidence_label(item.verdict["confidence"])}</span>
             <p>{item.verdict["reason_pt"]}</p>
+            <p :if={item.verdict["confidence"] in 0..Policy.deletion_threshold()} class="muted">
+              A exclusão automática exige confiança acima de {Policy.deletion_threshold()}%.
+            </p>
+            <span :if={item.verdict["standalone_violation"] == false} class="badge badge-warn">
+              Depende do contexto
+            </span>
             <span :if={item.verdict["review_reason"]} class="badge badge-warn">{review_reason(
               item.verdict["review_reason"]
             )}</span>

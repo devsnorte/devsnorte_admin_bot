@@ -100,12 +100,20 @@ defmodule DevsnorteAdminBotWeb.PortalHTML do
           O Jev da TypeSafe recebe textos para identificar possíveis infrações e classificar assuntos
           para o ranking, inclusive até seis textos anteriores para entender o assunto.
           A {@judge} pode receber mensagens sinalizadas, imagens, figurinhas e
-          trechos de até 50 mensagens anteriores do mesmo grupo para avaliar o contexto.
+          trechos de até 50 mensagens anteriores do mesmo grupo e do mesmo dia, no horário de Belém.
+          O bot prioriza a conversa recente e procura falas anteriores com termos em comum
+          ou do mesmo autor.
         </p>
         <p>
           Antes do envio, o bot tenta ocultar e-mails, telefones e identificadores do WhatsApp
           no texto. Nomes, imagens e outros detalhes ainda podem identificar pessoas.
           Evite compartilhar dados sensíveis no grupo.
+        </p>
+        <p>
+          Para apagar uma mensagem automaticamente por decisão da IA, o bot exige confiança
+          acima de {Policy.deletion_threshold()}% e evidência na própria mensagem.
+          Se a suspeita depender do histórico ou a confiança for menor ou igual a esse limite,
+          a moderação recebe o caso para revisão. As regras por tipo de arquivo são separadas.
         </p>
         <p>
           O bot pode registrar infrações, apagar mensagens do grupo e enviar avisos no privado.

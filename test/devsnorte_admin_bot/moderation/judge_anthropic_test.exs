@@ -4,8 +4,9 @@ defmodule DevsnorteAdminBot.Moderation.JudgeAnthropicTest do
 
   @verdict %{
     "violation" => true,
+    "standalone_violation" => true,
     "category" => "bet",
-    "confidence" => "high",
+    "confidence" => 86,
     "reason_pt" => "Divulga casa de apostas."
   }
 
@@ -51,15 +52,14 @@ defmodule DevsnorteAdminBot.Moderation.JudgeAnthropicTest do
 
   test "a verdict missing a required key is invalid" do
     stub(reply([text_block(Map.delete(@verdict, "confidence"))]))
-    assert {:error, {:invalid_verdict, map}} = Judge.judge("x")
-    refute Map.has_key?(map, "confidence")
+    assert {:error, {:invalid_verdict, :schema_mismatch}} = Judge.judge("x")
   end
 
   test "values are validated strictly" do
     for {key, bad} <- [
           {"violation", "false"},
           {"category", "spam"},
-          {"confidence", "very high"},
+          {"confidence", "high"},
           {"reason_pt", nil}
         ] do
       stub(reply([text_block(Map.put(@verdict, key, bad))]))
@@ -144,6 +144,11 @@ defmodule DevsnorteAdminBot.Moderation.JudgeAnthropicTest do
 
     assert body["model"] == "claude-haiku-5-5"
     assert body["output_config"]["format"]["type"] == "json_schema"
+    schema = body["output_config"]["format"]["schema"]
+    assert "confidence" in schema["required"]
+    assert schema["properties"]["confidence"]["type"] == "integer"
+    assert "standalone_violation" in schema["required"]
+    assert schema["properties"]["standalone_violation"]["type"] == "boolean"
     assert body["output_config"]["effort"] == "low"
     assert [%{"role" => "user", "content" => "<mensagem>\noi\n</mensagem>"}] = body["messages"]
     refute Map.has_key?(body, "temperature")

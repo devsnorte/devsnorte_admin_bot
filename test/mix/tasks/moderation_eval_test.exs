@@ -22,7 +22,7 @@ defmodule Mix.Tasks.Moderation.EvalTest do
     do: %{
       "violation" => cat != "none",
       "category" => cat,
-      "confidence" => "high",
+      "confidence" => 95,
       "reason_pt" => "r"
     }
 
@@ -57,7 +57,7 @@ defmodule Mix.Tasks.Moderation.EvalTest do
   end
 
   test "row formatting" do
-    assert ["bet", "bet", "bet=0.900", "yes", "bet", "high", "r"] = Eval.row(hd(fixtures()))
+    assert ["bet", "bet", "bet=0.900", "yes", "bet", "95%", "r"] = Eval.row(hd(fixtures()))
     assert ["none", "ERROR" | _] = Eval.row(List.last(fixtures()))
   end
 

@@ -10,9 +10,9 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorker do
   alias DevsnorteAdminBot.Repo
 
   @media_rules %{
-    sound_sticker: {"sound_sticker", "high", "Figurinha com som no grupo."},
-    audio: {"audio", "high", "Arquivo de áudio no grupo."},
-    voice_note: {"voice_note", "high", "Mensagem de voz no grupo."},
+    sound_sticker: {"sound_sticker", 100, "Figurinha com som no grupo."},
+    audio: {"audio", 100, "Arquivo de áudio no grupo."},
+    voice_note: {"voice_note", 100, "Mensagem de voz no grupo."},
     group_status:
       {"group_status", "high", "Status no grupo. Verifique se houve autorização dos admins."},
     pdf:
@@ -50,6 +50,7 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorker do
 
       verdict = %{
         "violation" => true,
+        "standalone_violation" => kind in [:sound_sticker, :audio, :voice_note],
         "category" => category,
         "confidence" => confidence,
         "reason_pt" => reason

@@ -194,19 +194,20 @@ defmodule DevsnorteAdminBot.ModerationDashboardTest do
       assert [%{kind: :delete_message}] = Repo.all(Action)
     end
 
-    test "a low-confidence review is forced to high" do
+    test "human confirmation preserves the original score" do
       m = member()
 
       verdict = %{
         "violation" => true,
         "category" => "bet",
-        "confidence" => "low",
+        "confidence" => 72,
         "reason_pt" => "x"
       }
 
       msg = review_message(m, %{verdict: verdict, sender_is_admin: false})
 
       assert {:ok, :ban} = Moderation.confirm_review(msg.id, "admin@x")
+      assert Repo.reload!(msg).verdict["confidence"] == 72
 
       assert Repo.all(Action) |> Enum.map(& &1.kind) |> Enum.sort() ==
                [:delete_message, :remove_member]

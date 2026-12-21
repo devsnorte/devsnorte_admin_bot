@@ -125,6 +125,8 @@ defmodule DevsnorteAdminBotWeb.PortalTest do
           "180 dias",
           "TypeSafe",
           "OpenAI",
+          "mesmo dia, no horário de Belém",
+          "acima de 85%",
           "Solicitar revisão"
         ] do
       assert page =~ text

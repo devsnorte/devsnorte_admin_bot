@@ -61,7 +61,8 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
       %{
         "violation" => true,
         "category" => "bet",
-        "confidence" => "high",
+        "standalone_violation" => true,
+        "confidence" => 100,
         "reason_pt" => "Divulga casa de apostas."
       },
       overrides
@@ -140,10 +141,10 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
       assert is_number(bet)
     end
 
-    test "high-confidence bet is a violation with infringement and both actions" do
+    test "a standalone bet at 86 percent incurs an infringement and both actions" do
       id = ingest()
       stub_jev(@flagged)
-      stub_claude(verdict())
+      stub_claude(verdict(%{"confidence" => 86}))
 
       assert :ok = run(id)
       m = message(id)
@@ -162,7 +163,7 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
       assert Enum.sort(Enum.map(jobs, & &1.args["action_id"])) == Enum.map(actions, & &1.id)
     end
 
-    test "medium-confidence political goes to review with no infringement or action" do
+    test "at 85 percent only the admin panel flags the message" do
       id = ingest()
 
       stub_jev(
@@ -174,10 +175,10 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
         sales: 0.0
       )
 
-      stub_claude(verdict(%{"category" => "political", "confidence" => "medium"}))
+      stub_claude(verdict(%{"category" => "political", "confidence" => 85}))
 
       assert :ok = run(id)
-      assert message(id).status == :review
+      assert [%{id: ^id, verdict: %{"confidence" => 85}}] = Moderation.list_review()
       assert Repo.all(Infringement) == []
       assert Repo.all(Action) == []
       refute_enqueued(worker: ActionWorker)
@@ -301,14 +302,51 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
                end)
     end
 
-    test "uncertain attribution goes to review without a strike" do
+    test "keeps recent turns and retrieves earlier same-day context across a busy conversation" do
+      for {at, sender, text} <- [
+            {"02:59:59", "123456@lid", "Licença de ontem"},
+            {"03:00:00", "456@lid", "Qual a licença do projeto?"},
+            {"03:01:00", "123456@lid", "O repositório é público."},
+            {"03:02:00", "456@lid", "Bom dia"}
+          ] do
+        ingest(%{"sent_at" => "2026-11-03T#{at}Z", "sender_jid" => sender, "text" => text})
+      end
+
+      for n <- 1..60 do
+        ingest(%{
+          "sender_jid" => "789@lid",
+          "sent_at" => DateTime.to_iso8601(DateTime.add(~U[2026-11-03 11:00:00Z], n)),
+          "text" => "Outro assunto #{n}"
+        })
+      end
+
+      id = ingest(%{"text" => "A licença permite compartilhar."})
+
+      assert [
+               %{speaker: "participante_1", text: "Qual a licença do projeto?"},
+               %{speaker: "autor", text: "O repositório é público."} | recent
+             ] = Moderation.conversation_context(message(id))
+
+      assert Enum.map(recent, & &1.text) == Enum.map(13..60, &"Outro assunto #{&1}")
+    end
+
+    test "redacts contact information before cutting a context excerpt" do
+      prefix = String.duplicate("a ", 195)
+      ingest(%{"sent_at" => "2026-11-03T11:59:00Z", "text" => prefix <> "privado@example.org"})
+      assert [%{text: text}] = Moderation.conversation_context(message(ingest()))
+      assert text == prefix <> "[email]"
+    end
+
+    test "even a confident accusation based on context needs human confirmation" do
       id = ingest(%{"text" => "vou te bater"})
       stub_jev(Keyword.merge(@low, category: :conduct, conduct: 0.9))
 
       stub_claude(
         verdict(%{
           "category" => "conduct",
-          "confidence" => "medium",
+          "confidence" => 98,
+          "standalone_violation" => false,
+          "confirmed_by" => "untrusted",
           "reason_pt" => "Pode ser uma citação."
         })
       )
@@ -317,6 +355,9 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
       assert message(id).status == :review
       assert Repo.all(Infringement) == []
       assert Repo.all(Action) == []
+      refute_enqueued(worker: ActionWorker)
+      assert {:ok, :strike} = Moderation.confirm_review(id, "admin@example.org")
+      assert [%Action{kind: :delete_message}] = Repo.all(Action)
     end
 
     test "first conduct strike deletes the message only" do
@@ -505,6 +546,18 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorkerTest do
       assert :ok = run(id)
       assert message(id).status == :violation
       assert [%Infringement{category: :bet}] = Repo.all(Infringement)
+    end
+
+    test "a sticker at the threshold goes to review without a penalty" do
+      id = ingest_with_media(["f1"], %{"kind" => "sticker"})
+      stub_jev_flunk()
+      stub_claude(verdict(%{"confidence" => 85}))
+
+      assert :ok = run(id)
+      assert message(id).status == :review
+      assert Repo.all(Infringement) == []
+      assert Repo.all(Action) == []
+      refute_enqueued(worker: ActionWorker)
     end
 
     test "an admin's image is still skipped" do

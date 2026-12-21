@@ -167,6 +167,7 @@ defmodule DevsnorteAdminBotWeb.Components do
   def category_label("none"), do: "Sem categoria"
   def category_label(category), do: category
 
+  def confidence_label(value) when value in 0..100, do: "#{value}%"
   def confidence_label("high"), do: "alta"
   def confidence_label("medium"), do: "média"
   def confidence_label("low"), do: "baixa"

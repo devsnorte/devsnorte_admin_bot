@@ -25,7 +25,8 @@ defmodule DevsnorteAdminBot.Moderation.StrikeWarningsTest do
     verdict = %{
       "violation" => true,
       "category" => "voice_note",
-      "confidence" => "high",
+      "standalone_violation" => true,
+      "confidence" => 100,
       "reason_pt" => "Mensagem de voz"
     }
 

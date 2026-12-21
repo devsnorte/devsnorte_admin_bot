@@ -6,17 +6,28 @@ defmodule DevsnorteAdminBot.Moderation.Policy do
 
   @type outcome :: :none | :review | :strike | :strike_and_ban | :ban
 
+  @deletion_threshold 85
+  def deletion_threshold, do: @deletion_threshold
+
   @spec decide(map(), non_neg_integer()) :: outcome()
   def decide(%{"violation" => false}, _active_strikes), do: :none
-  # Sales and group Status posts need a human. Once an admin confirms (`confirm_review/2` stamps
-  # "confirmed_by"), the verdict falls through to the strike clauses like any other category.
-  def decide(%{"category" => category} = verdict, _active_strikes)
-      when category in ["sales", "group_status"] and not is_map_key(verdict, "confirmed_by"),
-      do: :review
-
-  def decide(%{"confidence" => c}, _active_strikes) when c != "high", do: :review
   def decide(%{"category" => "none"}, _active_strikes), do: :review
-  def decide(verdict, active_strikes) do
+
+  def decide(%{"confirmed_by" => actor} = verdict, strikes) when is_binary(actor),
+    do: penalty(verdict, strikes)
+
+  def decide(%{"category" => category}, _) when category in ["sales", "group_status"], do: :review
+
+  def decide(
+        %{"violation" => true, "standalone_violation" => true, "confidence" => c} = verdict,
+        strikes
+      )
+      when is_integer(c) and c > @deletion_threshold and c <= 100,
+      do: penalty(verdict, strikes)
+
+  def decide(_, _), do: :review
+
+  defp penalty(verdict, active_strikes) do
     cond do
       not auto_ban?() -> :strike
       verdict["category"] == "bet" -> :ban

@@ -109,7 +109,7 @@ defmodule Mix.Tasks.Moderation.Eval do
       "#{name}=#{format_float(value)}",
       if(r.flagged, do: "yes", else: "no"),
       claude["category"] || "-",
-      claude["confidence"] || "-",
+      if(r.claude, do: "#{claude["confidence"]}%", else: "-"),
       truncate(claude["reason_pt"] || "-", 60)
     ]
   end

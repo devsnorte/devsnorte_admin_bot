@@ -127,12 +127,10 @@ A stale compare-and-set rolls all of it back and returns `{:ok, :stale}`.
 `Policy` is pure. Clause order matters:
 
 1. `violation == false` gives `:none`.
-2. `sales` or `group_status` without `"confirmed_by"` gives `:review`.
-3. Confidence other than `high` gives `:review`.
-4. Category `none` gives `:review`.
-5. `bet` gives `:ban`.
-6. If `active + 1 >= strike_limit`, the result is `:strike_and_ban`.
-7. Otherwise the result is `:strike`.
+2. Category `none` on a suspected violation gives `:review`.
+3. Human confirmation proceeds to the penalty rules with the original confidence intact.
+4. Otherwise, `sales`, `group_status`, context-dependent cases and scores of 85% or lower give `:review`. Automatic penalties require `standalone_violation: true` and an integer confidence of 86–100.
+5. With automatic removals paused, the penalty is `:strike`. When enabled, `bet` gives `:ban` and reaching the strike limit gives `:strike_and_ban`. Otherwise the penalty is `:strike`.
 
 ### Screen (`moderation/screen.ex`)
 
@@ -151,9 +149,9 @@ The judge is provider-agnostic. Each provider implements `complete(system, user,
 
 - **Prompt:** `@system` is in Portuguese and has 5 rules.
   - IPTV counts as `piracy`, not `sales`.
-  - The optional `<contexto>` block contains up to 50 earlier excerpts from this group, each limited to 400 characters, with speaker labels and relative times.
+  - The optional `<contexto>` block contains up to 50 earlier excerpts from this group since midnight in Belém, each limited to 400 characters, with speaker labels and relative times. The query preserves the latest 40 and ranks older turns by shared terms, author and recency.
   - The message goes inside `<mensagem>` tags, with `<` and `>` escaped to `‹` and `›`.
-- **Verdict:** `{violation, category, confidence, reason_pt}`, checked by `validate/1`.
+- **Verdict:** `{violation, standalone_violation, category, confidence, reason_pt}`, checked by `validate/1`. Confidence is an integer percentage estimated by the model.
 - **OpenAI adapter:**
   - `/v1/responses` with strict `json_schema`, `reasoning.effort: low` and `max_output_tokens: 2048`.
   - Images are `input_image` parts with `detail: low`.

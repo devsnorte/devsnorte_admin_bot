@@ -5,8 +5,9 @@ defmodule DevsnorteAdminBot.Moderation.JudgeTest do
 
   @verdict %{
     "violation" => true,
+    "standalone_violation" => true,
     "category" => "bet",
-    "confidence" => "high",
+    "confidence" => 100,
     "reason_pt" => "Divulga casa de apostas."
   }
 
@@ -56,21 +57,42 @@ defmodule DevsnorteAdminBot.Moderation.JudgeTest do
   end
 
   test "a verdict missing a required key is invalid" do
-    stub(reply(completed([output_text(Map.delete(@verdict, "confidence"))])))
-    assert {:error, {:invalid_verdict, map}} = Judge.judge("x")
-    refute Map.has_key?(map, "confidence")
+    for key <- Map.keys(@verdict) do
+      stub(reply(completed([output_text(Map.delete(@verdict, key))])))
+      assert {:error, {:invalid_verdict, _}} = Judge.judge("x")
+    end
   end
 
   test "values are validated strictly" do
     for {key, bad} <- [
           {"violation", "false"},
+          {"standalone_violation", "true"},
           {"category", "spam"},
-          {"confidence", "very high"},
+          {"confidence", -1},
+          {"confidence", 101},
+          {"confidence", 85.5},
+          {"confidence", "99"},
+          {"confidence", "high"},
           {"reason_pt", nil}
         ] do
       stub(reply(completed([output_text(Map.put(@verdict, key, bad))])))
       assert {:error, {:invalid_verdict, _}} = Judge.judge("x"), "#{key}=#{inspect(bad)}"
     end
+  end
+
+  test "zero confidence is valid" do
+    verdict = %{@verdict | "confidence" => 0}
+    stub(reply(completed([output_text(verdict)])))
+    assert {:ok, ^verdict} = Judge.judge("x")
+  end
+
+  test "redacts the reason and discards fields that could bypass human review" do
+    verdict =
+      Map.merge(@verdict, %{"reason_pt" => "Contato em a@example.org", "confirmed_by" => "bot"})
+
+    stub(reply(completed([output_text(verdict)])))
+    assert {:ok, result} = Judge.judge("x")
+    assert result == %{@verdict | "reason_pt" => "Contato em [email]"}
   end
 
   test "message text cannot close the <mensagem> tag" do
@@ -165,6 +187,8 @@ defmodule DevsnorteAdminBot.Moderation.JudgeTest do
              body["text"]["format"]
 
     assert schema["additionalProperties"] == false
+    assert schema["properties"]["confidence"]["type"] == "integer"
+    assert schema["properties"]["standalone_violation"]["type"] == "boolean"
     assert Enum.sort(schema["required"]) == Enum.sort(Map.keys(schema["properties"]))
   end
 end

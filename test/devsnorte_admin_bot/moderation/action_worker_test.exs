@@ -124,7 +124,8 @@ defmodule DevsnorteAdminBot.Moderation.ActionWorkerTest do
 
         verdict = %{
           "category" => category,
-          "confidence" => "high",
+          "standalone_violation" => true,
+          "confidence" => 100,
           "violation" => true,
           "reason_pt" => "Teste"
         }

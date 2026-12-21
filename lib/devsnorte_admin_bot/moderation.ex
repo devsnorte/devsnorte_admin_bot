@@ -3,7 +3,7 @@ defmodule DevsnorteAdminBot.Moderation do
   Moderation context. `ingest/1` is the entry point for messages delivered by the wa-bridge.
   """
 
-  import Ecto.Query, only: [from: 2]
+  import Ecto.Query, only: [from: 2, dynamic: 1, dynamic: 2]
 
   require Logger
 
@@ -23,7 +23,7 @@ defmodule DevsnorteAdminBot.Moderation do
     StrikeWarnings
   }
 
-  alias DevsnorteAdminBot.{RankingTopicWorker, Repo}
+  alias DevsnorteAdminBot.{Privacy.Redactor, Rankings, RankingTopicWorker, Repo}
 
   @pubsub DevsnorteAdminBot.PubSub
   @topic "moderation"
@@ -472,29 +472,50 @@ defmodule DevsnorteAdminBot.Moderation do
     )
   end
 
-  @doc "Recent text for the judge, oldest first, with speaker labels local to this conversation."
+  @doc "Recent and related text from the same day in Belém, with request-local speaker labels."
   def conversation_context(%Message{} = message) do
-    rows =
-      Repo.all(
-        from m in Message,
-          where: m.group_jid == ^message.group_jid,
-          where: m.sent_at < ^message.sent_at,
-          where: is_nil(m.edited_at) or m.edited_at < ^message.sent_at,
-          where: fragment("trim(?, char(9,10,13,32)) != ''", m.text),
-          order_by: [desc: m.sent_at, desc: m.id],
-          limit: 50,
-          select: {m.member_id, m.sent_at, fragment("substr(?, 1, 400)", m.text)}
-      )
-      |> Enum.reverse()
+    start = message.sent_at |> Rankings.local_date() |> Rankings.day_start()
+
+    day =
+      from m in Message,
+        where: m.group_jid == ^message.group_jid,
+        where: m.sent_at >= ^start and m.sent_at < ^message.sent_at,
+        where: is_nil(m.edited_at) or m.edited_at < ^message.sent_at,
+        where: fragment("trim(?, char(9,10,13,32)) != ''", m.text),
+        select: %{id: m.id, position: over(row_number(), order_by: [desc: m.sent_at, desc: m.id])}
+
+    # Keep the last 40 together. Rank the other ten by shared words, author, then recency.
+    query =
+      from m in Message,
+        join: d in subquery(day),
+        on: d.id == m.id,
+        order_by: [desc: d.position <= 40],
+        order_by: ^[desc: shared_words(message.text)],
+        order_by: [desc: m.member_id == ^message.member_id, asc: d.position],
+        limit: 50,
+        # Leave room to redact contacts that cross the 400-character cut.
+        select: {d.position, m.member_id, m.sent_at, fragment("substr(?, 1, 800)", m.text)}
+
+    rows = query |> Repo.all(log: false) |> Enum.sort_by(&elem(&1, 0), :desc)
 
     {context, _} =
-      Enum.map_reduce(rows, %{message.member_id => "autor"}, fn {id, at, text}, speakers ->
+      Enum.map_reduce(rows, %{message.member_id => "autor"}, fn {_, id, at, text}, speakers ->
         speakers = Map.put_new(speakers, id, "participante_#{map_size(speakers)}")
         seconds_ago = DateTime.diff(message.sent_at, at)
+        text = text |> Redactor.clean() |> String.slice(0, 400)
         {%{speaker: Map.fetch!(speakers, id), seconds_ago: seconds_ago, text: text}, speakers}
       end)
 
     context
+  end
+
+  defp shared_words(text) do
+    Regex.scan(~r/\p{L}{5,}/u, String.slice(text || "", 0, 400))
+    |> Enum.uniq()
+    |> Enum.take(6)
+    |> Enum.reduce(dynamic(^false), fn [word], matches ->
+      dynamic([m], ^matches or like(fragment("substr(?, 1, 400)", m.text), ^"%#{word}%"))
+    end)
   end
 
   @doc "All images of a message as `%{mime:, data:}`, in position order (blobs included)."
@@ -607,9 +628,8 @@ defmodule DevsnorteAdminBot.Moderation do
   end
 
   @doc """
-  An admin confirms a `:review` message: it is re-resolved as a high-confidence verdict with
-  Claude's category, and the unknown-admin downgrade is skipped (the admin is the answer to
-  that question). `{:error, :not_in_review | :no_category | :not_found}` otherwise.
+  An admin confirms a `:review` message without overwriting the original confidence.
+  Returns `{:error, :not_in_review | :no_category | :not_found}` otherwise.
   """
   def confirm_review(message_id, actor) do
     if Roles.allowed?(actor, :review),
@@ -627,7 +647,7 @@ defmodule DevsnorteAdminBot.Moderation do
         confirmed =
           verdict
           |> Map.delete("review_reason")
-          |> Map.merge(%{"violation" => true, "confidence" => "high", "confirmed_by" => actor})
+          |> Map.merge(%{"violation" => true, "confirmed_by" => actor})
 
         Multi.new()
         |> Multi.run(:reopen, fn _repo, _changes -> reopen(message) end)

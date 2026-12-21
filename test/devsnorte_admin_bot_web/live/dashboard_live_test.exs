@@ -229,6 +229,28 @@ defmodule DevsnorteAdminBotWeb.DashboardLiveTest do
       assert html =~ "Descartar"
     end
 
+    test "distinguishes the deletion threshold from a context-dependent flag", %{conn: conn} do
+      verdict = %{
+        "category" => "conduct",
+        "violation" => true,
+        "confidence" => 85,
+        "standalone_violation" => true,
+        "reason_pt" => "Possível insulto."
+      }
+
+      threshold = review_message(member(), %{verdict: verdict})
+      contextual = %{verdict | "confidence" => 96, "standalone_violation" => false}
+      context = review_message(member(), %{verdict: contextual})
+      view = open(conn, "/review")
+
+      assert has_element?(view, "#review-#{threshold.id}", "Confiança 85%")
+      assert has_element?(view, "#review-#{threshold.id}", "exige confiança acima de 85%")
+      refute has_element?(view, "#review-#{threshold.id}", "Depende do contexto")
+      assert has_element?(view, "#review-#{context.id}", "Confiança 96%")
+      assert has_element?(view, "#review-#{context.id}", "Depende do contexto")
+      refute has_element?(view, "#review-#{context.id}", "exige confiança acima de 85%")
+    end
+
     test "shows every image of the message as a lazy thumbnail", %{conn: conn} do
       msg =
         member()

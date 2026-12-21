@@ -32,8 +32,8 @@ Em produção, `RETENTION=on` ativa a [limpeza de conteúdo](lib/devsnorte_admin
 ## Como uma mensagem é moderada
 
 1. A integração em Go envia a mensagem ao Phoenix. [Moderation](lib/devsnorte_admin_bot/moderation.ex) registra a entrega no SQLite, verifica sequências de figurinhas e agenda a classificação no Oban.
-2. [ModerateWorker](lib/devsnorte_admin_bot/moderation/moderate_worker.ex) aplica as regras diretas de mídia. Imagens e textos sinalizados na triagem seguem para o modelo com até 50 mensagens anteriores do grupo.
-3. [Policy](lib/devsnorte_admin_bot/moderation/policy.ex) define o resultado do veredito. Vendas e Status do grupo passam por revisão para conferir a autorização dos admins.
+2. [ModerateWorker](lib/devsnorte_admin_bot/moderation/moderate_worker.ex) aplica as regras diretas de mídia. Para avaliar imagens e textos sinalizados, o bot seleciona até 50 trechos do mesmo grupo desde a meia-noite de Belém. Mantém as 40 falas mais recentes e prioriza, nas demais, termos em comum e mensagens do mesmo autor.
+3. [Policy](lib/devsnorte_admin_bot/moderation/policy.ex) só permite exclusão automática por IA quando a confiança estimada supera 85% e há evidência na própria mensagem. As demais suspeitas ficam em **Revisão**, sem infração ou exclusão automática. Vendas e Status do grupo sempre exigem confirmação dos admins.
 4. [ActionWorker](lib/devsnorte_admin_bot/moderation/action_worker.ex) verifica o modo de execução antes de apagar mensagens, enviar avisos ou remover membros.
 
 Consulte o [mapa do código](docs/CODEBASE_MAP.md) e o [guia de implantação](deploy/README.md) para mais detalhes.
