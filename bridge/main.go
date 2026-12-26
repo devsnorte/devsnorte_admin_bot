@@ -293,9 +293,9 @@ func runServe(ctx context.Context) error {
 	}
 	var workers sync.WaitGroup
 	workers.Go(func() { store.run(workerCtx, b.fwd) })
-	if url := strings.TrimSpace(os.Getenv("PORTAL_URL")); url != "" {
-		b.portal = make(chan *events.Message, 16)
-		workers.Go(func() { b.servePortal(client, url) })
+	if pages := portalPages(os.Getenv("PORTAL_URL"), os.Getenv("RANKING_URL")); len(pages) > 0 {
+		b.pages, b.portal = pages, make(chan portalRequest, 16)
+		workers.Go(func() { b.servePortal(client) })
 	}
 	workers.Go(func() { b.forwardMessages(b.messages) })
 	workers.Go(func() { b.forwardMessages(b.mediaMessages) })
@@ -349,7 +349,8 @@ func reportWatchedGroups(ctx context.Context, client *whatsmeow.Client, watch ma
 
 type bridge struct {
 	store                   *deliveryStore
-	portal                  chan *events.Message
+	portal                  chan portalRequest
+	pages                   map[string]portalPage // private command -> page; empty disables the portal
 	messages, mediaMessages chan *events.Message
 	watch                   map[types.JID]bool
 	fwd                     *forwarder
@@ -383,9 +384,9 @@ func (b *bridge) handleEvent(evt any) {
 }
 
 func (b *bridge) handleMessage(e *events.Message) {
-	if b.portal != nil && portalCommand(e) {
+	if page, ok := b.pages[portalCommand(e)]; ok {
 		select {
-		case b.portal <- e:
+		case b.portal <- portalRequest{e, page}:
 		default:
 			log.Print("portal: queue full")
 		}

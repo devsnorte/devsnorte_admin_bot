@@ -12,6 +12,7 @@ Transport-only sidecar between a WhatsApp group and the Phoenix moderation app. 
 | `BRIDGE_INGEST_KEY`, `BRIDGE_COMMAND_KEY` | serve | | Distinct HMAC keys, at least 32 bytes each |
 | `BRIDGE_CA`, `BRIDGE_CERT`, `BRIDGE_KEY` | serve | | Base64 PEM from deploy/bridge-credentials.sh |
 | `PORTAL_URL` | no | disabled | Public HTTPS URL including `/infracoes`. Enables the private `/infracoes` command and one-time code reply. |
+| `RANKING_URL` | no | disabled | Public HTTPS URL of the member ranking. Enables the private `/ranking` command and one-time code reply. |
 | `WATCH_GROUPS` | serve | | Comma-separated group JIDs (`120363...@g.us`) |
 | `FFMPEG_PATH` | serve | `ffmpeg` | ffmpeg used to slice animated GIFs and WhatsApp GIFs (mp4) into up to 3 JPEG frames; without it those are forwarded without media. Animated WebP stickers do not need ffmpeg: they are decoded and composited in pure Go (`webpanim.go`; canvas ≤4096x4096, ≤300 frames) |
 | `LISTEN_ADDR` | no | `:8090` | Action API listen address |

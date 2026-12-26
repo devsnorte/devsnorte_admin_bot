@@ -51,6 +51,7 @@ config :devsnorte_admin_bot, :roles,
 
 config :devsnorte_admin_bot, :trusted_proxy, System.get_env("PORTAL_PROXY_IP")
 config :devsnorte_admin_bot, :portal_host, System.get_env("PORTAL_HOST")
+config :devsnorte_admin_bot, :ranking_host, System.get_env("RANKING_HOST")
 config :devsnorte_admin_bot, :bot_phone, System.get_env("BOT_PHONE", "")
 
 if config_env() != :test do

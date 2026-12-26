@@ -29,6 +29,7 @@ services:
     environment:
       WATCH_GROUPS: ${WATCH_GROUPS:-}
       PORTAL_URL: ${PORTAL_URL:-}
+      RANKING_URL: ${RANKING_URL:-}
       PHOENIX_URL: https://app:4443
       LISTEN_ADDR: ":8090"
       DB_PATH: /data/wa.db

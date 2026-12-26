@@ -29,8 +29,6 @@ defmodule DevsnorteAdminBotWeb.PortalController do
 
   def index(conn, params) do
     jids = Portal.identities(get_session(conn, :portal_token))
-    phone = Application.get_env(:devsnorte_admin_bot, :bot_phone, "")
-    whatsapp = if phone =~ ~r/\A[0-9]{8,15}\z/, do: "https://wa.me/#{phone}?text=%2Finfracoes"
 
     {items, cursor} =
       if jids == [],
@@ -41,7 +39,6 @@ defmodule DevsnorteAdminBotWeb.PortalController do
       cursor: cursor,
       page_title: "Minhas infrações",
       portal: true,
-      whatsapp: whatsapp,
       items: items
     )
   end
@@ -52,14 +49,10 @@ defmodule DevsnorteAdminBotWeb.PortalController do
 
     cond do
       jids == [] ->
-        back(conn, :info, "Entre com seu código para ver o ranking.")
+        ranking_entry(conn, false)
 
       not Membership.member?(jids, group) ->
-        back(
-          conn,
-          :error,
-          "O ranking é só para participantes do Devs Norte. Se você está no grupo, envie uma mensagem lá e tente de novo."
-        )
+        conn |> put_status(:forbidden) |> ranking_entry(true)
 
       true ->
         now = DateTime.utc_now(:second)
@@ -75,6 +68,9 @@ defmodule DevsnorteAdminBotWeb.PortalController do
     end
   end
 
+  defp ranking_entry(conn, signed_in),
+    do: render(conn, :ranking_entry, portal: true, page_title: "Ranking", signed_in: signed_in)
+
   def privacy(conn, _) do
     provider = Application.fetch_env!(:devsnorte_admin_bot, :judge)[:provider]
 
@@ -88,6 +84,8 @@ defmodule DevsnorteAdminBotWeb.PortalController do
   end
 
   def login(conn, params) do
+    path = page_path(params)
+
     case Portal.redeem(params["portal_code"]) do
       {:ok, token} ->
         Portal.logout(get_session(conn, :portal_token))
@@ -95,17 +93,17 @@ defmodule DevsnorteAdminBotWeb.PortalController do
         conn
         |> configure_session(renew: true)
         |> put_session(:portal_token, token)
-        |> redirect(to: ~p"/infracoes")
+        |> redirect(to: path)
 
       :error ->
-        back(conn, :error, "Código inválido ou expirado. Peça outro no WhatsApp.")
+        back(conn, :error, "Código inválido ou expirado. Peça outro no WhatsApp.", path)
     end
   end
 
-  def logout(conn, _) do
+  def logout(conn, params) do
     token = get_session(conn, :portal_token)
     if conn.body_params["all"] == "true", do: Portal.logout_all(token), else: Portal.logout(token)
-    conn |> delete_session(:portal_token) |> redirect(to: ~p"/infracoes")
+    conn |> delete_session(:portal_token) |> redirect(to: page_path(params))
   end
 
   def appeal(conn, %{"id" => id} = params) do
@@ -122,6 +120,10 @@ defmodule DevsnorteAdminBotWeb.PortalController do
     end
   end
 
-  defp back(conn, kind, message),
-    do: conn |> put_flash(kind, message) |> redirect(to: ~p"/infracoes")
+  # A fixed choice, so a submitted value can never become the redirect target.
+  defp page_path(%{"page" => "ranking"}), do: ~p"/placar"
+  defp page_path(_), do: ~p"/infracoes"
+
+  defp back(conn, kind, message, path \\ ~p"/infracoes"),
+    do: conn |> put_flash(kind, message) |> redirect(to: path)
 end

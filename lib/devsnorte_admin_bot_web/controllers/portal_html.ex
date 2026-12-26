@@ -4,6 +4,7 @@ defmodule DevsnorteAdminBotWeb.PortalHTML do
   alias DevsnorteAdminBot.Moderation.Policy
 
   attr :signed_in, :boolean, required: true
+  attr :page, :string, default: "infracoes"
 
   defp portal_header(assigns) do
     ~H"""
@@ -14,6 +15,7 @@ defmodule DevsnorteAdminBotWeb.PortalHTML do
           <div><strong>Devs Norte</strong><span>Área do membro</span></div>
         </div>
         <.form :if={@signed_in} for={%{}} action={~p"/infracoes/sair"}>
+          <input type="hidden" name="page" value={@page} />
           <button class="btn">Sair</button>
           <button class="btn" name="all" value="true">Sair de todos</button>
         </.form>
@@ -30,10 +32,8 @@ defmodule DevsnorteAdminBotWeb.PortalHTML do
       <p>O bot analisa mensagens do grupo para moderar as conversas e calcular o ranking.
         <.link href={~p"/infracoes/privacidade"}>Veja quais dados usamos e por quanto tempo.</.link>
       </p>
-      <p :if={msg = Phoenix.Flash.get(@flash, :info)} class="banner-ok" role="status">{msg}</p>
-      <p :if={msg = Phoenix.Flash.get(@flash, :error)} class="banner-danger" role="alert">{msg}</p>
+      <.flash_banners flash={@flash} />
       <%= if @items do %>
-        <.link href={~p"/infracoes/ranking"}>Ranking do Devs Norte</.link>
         <p class="muted">As infrações contam por {Policy.strike_window_days()} dias. Você pode pedir uma revisão por infração.</p>
         <p :if={@items == []} class="empty">Nenhuma infração registrada para este WhatsApp.</p>
         <article :for={item <- @items} class="review-item">
@@ -56,27 +56,72 @@ defmodule DevsnorteAdminBotWeb.PortalHTML do
         </article>
         <.link :if={@cursor} href={~p"/infracoes?#{[antes: @cursor]}"}>Infrações anteriores</.link>
       <% else %>
-        <p>Confirme seu WhatsApp para consultar o histórico, pedir uma revisão aos admins e ver o ranking.</p>
-        <section class="review-item">
-          <h2>Peça seu código</h2>
-          <p>Envie <strong>/infracoes</strong> em uma conversa privada com o bot do Devs Norte. O código vale por 5 minutos.</p>
-          <a :if={@whatsapp} href={@whatsapp} target="_blank" rel="noopener noreferrer">Abrir conversa no WhatsApp</a>
-          <.form for={%{}} action={~p"/infracoes/entrar"}>
-            <label for="code">Código de uso único</label>
-            <input id="code" name="portal_code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required maxlength="64" />
-            <button class="btn">Consultar infrações</button>
-          </.form>
-        </section>
+        <p>Confirme seu WhatsApp para consultar o histórico e pedir uma revisão aos admins.</p>
+        <.code_form command="/infracoes" page="infracoes" button="Consultar infrações" />
       <% end %>
+    </main>
+    """
+  end
+
+  attr :flash, :map, required: true
+
+  defp flash_banners(assigns) do
+    ~H"""
+    <p :if={msg = Phoenix.Flash.get(@flash, :info)} class="banner-ok" role="status">{msg}</p>
+    <p :if={msg = Phoenix.Flash.get(@flash, :error)} class="banner-danger" role="alert">{msg}</p>
+    """
+  end
+
+  attr :command, :string, required: true
+  attr :page, :string, required: true
+  attr :button, :string, required: true
+
+  defp code_form(assigns) do
+    assigns = assign(assigns, :whatsapp, whatsapp_link(assigns.command))
+
+    ~H"""
+    <section class="review-item">
+      <h2>Peça seu código</h2>
+      <p>Envie <strong>{@command}</strong> em uma conversa privada com o bot do Devs Norte. O código vale por 5 minutos.</p>
+      <a :if={@whatsapp} href={@whatsapp} target="_blank" rel="noopener noreferrer">Abrir conversa no WhatsApp</a>
+      <.form for={%{}} action={~p"/infracoes/entrar"}>
+        <input type="hidden" name="page" value={@page} />
+        <label for="code">Código de uso único</label>
+        <input id="code" name="portal_code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required maxlength="64" />
+        <button class="btn">{@button}</button>
+      </.form>
+    </section>
+    """
+  end
+
+  defp whatsapp_link(command) do
+    phone = Application.get_env(:devsnorte_admin_bot, :bot_phone, "")
+
+    if phone =~ ~r/\A[0-9]{8,15}\z/,
+      do: "https://wa.me/#{phone}?#{URI.encode_query(text: command)}"
+  end
+
+  def ranking_entry(assigns) do
+    ~H"""
+    <.portal_header signed_in={@signed_in} page="ranking" />
+    <main class="container portal">
+      <h1>Ranking do Devs Norte</h1>
+      <p>Quem mais pontuou no grupo na semana e no total. O bot calcula os pontos pelas mensagens enviadas.
+        <.link href={~p"/infracoes/privacidade"}>Veja quais dados usamos e por quanto tempo.</.link>
+      </p>
+      <.flash_banners flash={@flash} />
+      <p :if={@signed_in} class="banner-warn" role="alert">
+        O ranking é só para participantes do Devs Norte. Se você está no grupo, envie uma mensagem lá e atualize esta página.
+      </p>
+      <.code_form :if={!@signed_in} command="/ranking" page="ranking" button="Ver ranking" />
     </main>
     """
   end
 
   def ranking(assigns) do
     ~H"""
-    <.portal_header signed_in={true} />
+    <.portal_header signed_in={true} page="ranking" />
     <main class="container portal member-ranking">
-      <.link href={~p"/infracoes"}>Minhas infrações</.link>
       <h1>Ranking do Devs Norte</h1>
 
       <section id="weekly-ranking" aria-labelledby="weekly-ranking-title">

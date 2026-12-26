@@ -25,7 +25,7 @@ Consulte a [configuração do portal](deploy/README.md#portal-do-membro) para ha
 
 ## Ranking
 
-Entre com o código do portal e abra `/infracoes/ranking`, ou use o link em **Minhas infrações**. A página mostra os dez primeiros da semana atual, de segunda a domingo no horário de Belém, e do **Ranking global**, que soma os pontos de todas as semanas.
+Envie `/ranking` no privado do bot, abra o endereço que ele enviar e cole o código de uso único. A página mostra os dez primeiros da semana atual, de segunda a domingo no horário de Belém, e do **Ranking global**, que soma os pontos de todas as semanas. Ela fica em `/placar`, separada de **Minhas infrações**, e pode ter um [domínio próprio](deploy/README.md#portal-do-membro).
 
 Abre a página quem já enviou uma mensagem no Devs Norte e não foi removido pelo bot depois disso. Quem o bot removeu também sai de todos os rankings, inclusive o do painel e o post diário, até enviar uma nova mensagem no grupo. O bot só registra as remoções que ele mesmo faz, então quem sai do grupo por conta própria mantém o acesso e continua nas listas.
 

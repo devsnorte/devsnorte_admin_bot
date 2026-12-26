@@ -38,10 +38,16 @@ defmodule DevsnorteAdminBotWeb.PortalTest do
            |> response(200)
   end
 
-  defp login(conn, owner) do
+  defp put_env(key, value) do
+    old = Application.get_env(:devsnorte_admin_bot, key)
+    on_exit(fn -> Application.put_env(:devsnorte_admin_bot, key, old) end)
+    Application.put_env(:devsnorte_admin_bot, key, value)
+  end
+
+  defp login(conn, owner, params \\ %{}, to \\ "/infracoes") do
     issue(owner)
-    conn = post(conn, "/infracoes/entrar", %{portal_code: @code})
-    assert redirected_to(conn) == "/infracoes"
+    conn = post(conn, "/infracoes/entrar", Map.put(params, :portal_code, @code))
+    assert redirected_to(conn) == to
     assert :error = Portal.redeem(@code)
     conn
   end
@@ -83,10 +89,7 @@ defmodule DevsnorteAdminBotWeb.PortalTest do
   end
 
   test "dedicated host serves only member routes and their assets", %{conn: conn} do
-    key = :portal_host
-    old = Application.get_env(:devsnorte_admin_bot, key)
-    on_exit(fn -> Application.put_env(:devsnorte_admin_bot, key, old) end)
-    Application.put_env(:devsnorte_admin_bot, key, "portal.example.org")
+    put_env(:portal_host, "portal.example.org")
     public = %{conn | host: "portal.example.org"}
     assert redirected_to(get(public, "/")) == "/infracoes"
     assert get(public, "/infracoes").resp_body =~ ~s(href="/infracoes/privacidade")
@@ -139,19 +142,64 @@ defmodule DevsnorteAdminBotWeb.PortalTest do
     end
   end
 
-  test "the ranking opens only for current participants of the group", %{conn: conn} do
-    ranking = "/infracoes/ranking"
-    anonymous = get(conn, ranking)
-    assert redirected_to(anonymous) == "/infracoes"
-    assert Phoenix.Flash.get(anonymous.assigns.flash, :info) =~ "Entre com seu código"
+  test "the signed out ranking page has its own sign-in and no mention of infractions", %{
+    conn: conn
+  } do
+    page = get(conn, "/placar")
+    html = html_response(page, 200)
+    assert html =~ "Ranking do Devs Norte"
+    assert html =~ "Quem mais pontuou no grupo na semana e no total."
+    assert html =~ "<strong>/ranking</strong>"
+    assert html =~ "Ver ranking"
+    assert html =~ ~s(name="portal_code")
+    assert html =~ ~s(name="page" value="ranking")
+    assert html =~ ~s(href="/infracoes/privacidade")
+    refute html =~ ~r/infrações/iu
+    refute html =~ "/infracoes/ranking"
+    refute html =~ "Sair"
+    refute html =~ "LiveSocket"
+    refute html =~ "<script"
+    assert get_resp_header(page, "cache-control") == ["private, no-store"]
+    assert get(conn, "/infracoes/ranking").status == 404
+  end
 
+  test "sign-in and sign-out return to the page they came from", %{conn: conn} do
+    from_ranking = %{page: "ranking"}
+    wrong = post(conn, "/infracoes/entrar", Map.put(from_ranking, :portal_code, "invalid"))
+    assert redirected_to(wrong) == "/placar"
+    assert get(wrong, "/placar") |> html_response(200) =~ "Código inválido ou expirado."
+
+    owner = member()
+    signed = login(conn, owner, from_ranking, "/placar")
+    assert redirected_to(post(signed, "/infracoes/sair", from_ranking)) == "/placar"
+    assert get(signed, "/placar").resp_body =~ "Ver ranking"
+
+    elsewhere = %{page: "https://evil.example"}
+    signed = login(conn, owner, elsewhere)
+    assert redirected_to(post(signed, "/infracoes/sair", elsewhere)) == "/infracoes"
+  end
+
+  test "each page prefills its own command in the WhatsApp link", %{conn: conn} do
+    put_env(:bot_phone, "5591999999999")
+
+    for {path, command} <- [{"/infracoes", "%2Finfracoes"}, {"/placar", "%2Franking"}] do
+      assert get(conn, path).resp_body =~
+               ~s(href="https://wa.me/5591999999999?text=#{command}")
+    end
+  end
+
+  test "the ranking opens only for current participants of the group", %{conn: conn} do
     owner = member()
     signed = login(conn, owner)
 
     denied = fn ->
-      page = get(signed, ranking)
-      assert redirected_to(page) == "/infracoes"
-      assert Phoenix.Flash.get(page.assigns.flash, :error) =~ "só para participantes"
+      html = get(signed, "/placar") |> html_response(403)
+      assert html =~ "O ranking é só para participantes do Devs Norte."
+      assert html =~ "envie uma mensagem lá e atualize esta página."
+      assert html =~ "Sair de todos"
+      assert html =~ ~s(name="page" value="ranking")
+      refute html =~ "portal_code"
+      refute html =~ "weekly-ranking"
     end
 
     denied.()
@@ -159,13 +207,13 @@ defmodule DevsnorteAdminBotWeb.PortalTest do
     denied.()
 
     message(owner, %{sent_at: DateTime.add(DateTime.utc_now(:second), -60)})
-    assert get(signed, ranking).status == 200
+    assert get(signed, "/placar").status == 200
 
     {:ok, :removed} = Membership.remove(%{member_id: owner.id, group_jid: @group})
     denied.()
 
     Membership.restore(owner, @group, DateTime.add(DateTime.utc_now(:second), 1))
-    assert get(signed, ranking).status == 200
+    assert get(signed, "/placar").status == 200
   end
 
   test "an identity linked to a member counts as that participant" do
@@ -190,8 +238,8 @@ defmodule DevsnorteAdminBotWeb.PortalTest do
     )
 
     signed = login(conn, owner)
-    assert get(signed, "/infracoes").resp_body =~ ~s(href="/infracoes/ranking")
-    page = get(signed, "/infracoes/ranking")
+    refute get(signed, "/infracoes").resp_body =~ "/placar"
+    page = get(signed, "/placar")
     html = html_response(page, 200)
     document = LazyHTML.from_document(html)
     section = &(document |> LazyHTML.query(&1) |> LazyHTML.text())
@@ -211,20 +259,40 @@ defmodule DevsnorteAdminBotWeb.PortalTest do
     refute html =~ "<script"
     assert get_resp_header(page, "cache-control") == ["private, no-store"]
 
+    refute html =~ ~s(href="/infracoes")
+    assert html =~ ~s(name="page" value="ranking")
     assert get(conn, "/infracoes/privacidade").resp_body =~ "rankings semanal e global"
-    refute get(conn, "/infracoes").resp_body =~ "/infracoes/ranking"
   end
 
-  test "the dedicated host serves the ranking for reading only", %{conn: conn} do
-    key = :portal_host
-    old = Application.get_env(:devsnorte_admin_bot, key)
-    on_exit(fn -> Application.put_env(:devsnorte_admin_bot, key, old) end)
-    Application.put_env(:devsnorte_admin_bot, key, "portal.example.org")
+  test "the portal host serves the ranking for reading only", %{conn: conn} do
+    put_env(:portal_host, "portal.example.org")
+    put_env(:ranking_host, "ranking.example.org")
+    public = %{conn | host: "portal.example.org"}
+    assert redirected_to(get(public, "/")) == "/infracoes"
     owner = member()
     message(owner)
-    signed = login(%{conn | host: "portal.example.org"}, owner)
-    assert get(signed, "/infracoes/ranking").status == 200
-    assert post(signed, "/infracoes/ranking", %{}).status == 404
+    signed = login(public, owner)
+    assert get(signed, "/placar").status == 200
+    assert post(signed, "/placar", %{}).status == 404
+  end
+
+  test "the ranking host opens on the ranking and hides everything else", %{conn: conn} do
+    put_env(:ranking_host, "ranking.example.org")
+    public = %{conn | host: "ranking.example.org"}
+    assert redirected_to(get(public, "/")) == "/placar"
+    assert get(public, "/placar").resp_body =~ "Ver ranking"
+    assert get(public, "/app.css").status == 200
+
+    for path <- ["/review", "/ranking", "/healthz"] do
+      assert get(public, path).status == 404
+    end
+
+    assert post(public, "/bridge/messages", %{}).status == 404
+    owner = member()
+    message(owner)
+    signed = login(public, owner, %{page: "ranking"}, "/placar")
+    assert get(signed, "/placar") |> html_response(200) =~ "Ranking semanal"
+    assert redirected_to(post(signed, "/infracoes/sair", %{page: "ranking"})) == "/placar"
   end
 
   test "admin access remains separate from the public page", %{conn: conn} do

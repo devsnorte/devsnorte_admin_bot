@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"log"
+	"maps"
 	"strings"
 	"time"
 
@@ -22,23 +23,46 @@ func personal(j types.JID) bool {
 	return j.User != "" && (j.Server == types.DefaultUserServer || j.Server == types.HiddenUserServer)
 }
 
-func portalCommand(e *events.Message) bool {
-	if e.Info.IsGroup || e.Info.IsFromMe || e.IsEdit || !personal(e.Info.Sender) || e.Info.Chat.ToNonAD() != e.Info.Sender.ToNonAD() {
-		return false
-	}
-	kind, text, ok := extract(e.Message)
-	return ok && kind == "text" && text != nil && strings.EqualFold(strings.TrimSpace(*text), "/infracoes")
+// portalPage is what the bot opens for a private command.
+type portalPage struct{ title, url string }
+
+type portalRequest struct {
+	event *events.Message
+	page  portalPage
 }
 
-func (b *bridge) servePortal(client *whatsmeow.Client, url string) {
+// portalPages maps each private command to its page. A command without a URL stays off.
+func portalPages(infractions, ranking string) map[string]portalPage {
+	pages := map[string]portalPage{
+		"/infracoes": {"Minhas infrações", strings.TrimSpace(infractions)},
+		"/ranking":   {"Ranking", strings.TrimSpace(ranking)},
+	}
+	maps.DeleteFunc(pages, func(_ string, page portalPage) bool { return page.url == "" })
+	return pages
+}
+
+// portalCommand returns the text of a private message to the bot, ready to look up in
+// portalPages, or "" for anything else.
+func portalCommand(e *events.Message) string {
+	if e.Info.IsGroup || e.Info.IsFromMe || e.IsEdit || !personal(e.Info.Sender) || e.Info.Chat.ToNonAD() != e.Info.Sender.ToNonAD() {
+		return ""
+	}
+	kind, text, ok := extract(e.Message)
+	if !ok || kind != "text" || text == nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(*text))
+}
+
+func (b *bridge) servePortal(client *whatsmeow.Client) {
 	// Only this worker writes the cooldowns. Discard idle senders on each request.
 	cooldown := make(map[types.JID]time.Time)
 	for {
 		select {
 		case <-b.ctx.Done():
 			return
-		case e := <-b.portal:
-			sender, alt := e.Info.Sender.ToNonAD(), e.Info.SenderAlt.ToNonAD()
+		case r := <-b.portal:
+			sender, alt := r.event.Info.Sender.ToNonAD(), r.event.Info.SenderAlt.ToNonAD()
 			now := time.Now()
 			for jid, until := range cooldown {
 				if !until.After(now) {
@@ -59,7 +83,7 @@ func (b *bridge) servePortal(client *whatsmeow.Client, url string) {
 			}
 			code, ok := b.registerCode(ctx, sender, alt)
 			if ok {
-				text := "Devs Norte · Minhas infrações\n" + url + "\n\nCódigo de uso único\n" + code + "\n\nVale por 5 minutos. Não compartilhe com ninguém."
+				text := "Devs Norte · " + r.page.title + "\n" + r.page.url + "\n\nCódigo de uso único\n" + code + "\n\nVale por 5 minutos. Não compartilhe com ninguém."
 				if _, err := client.SendMessage(ctx, sender, &waE2E.Message{Conversation: proto.String(text)}); err != nil {
 					log.Print("portal: private reply failed")
 				}

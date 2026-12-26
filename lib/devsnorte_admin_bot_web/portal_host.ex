@@ -1,24 +1,36 @@
 defmodule DevsnorteAdminBotWeb.PortalHost do
-  @moduledoc "Restricts the optional public hostname before the bridge, sockets and router."
+  @moduledoc """
+  Restricts the optional public hostnames (portal and ranking) before the bridge, sockets and
+  router. Both serve the same member routes; they differ only in where `/` leads.
+  """
   import Plug.Conn
 
   def restrict(conn) do
-    if String.downcase(conn.host) == Application.get_env(:devsnorte_admin_bot, :portal_host) do
-      public(conn, conn.method, conn.path_info)
-    else
-      conn
+    case root(String.downcase(conn.host)) do
+      nil ->
+        conn
+
+      root when conn.path_info == [] and conn.method in ["GET", "HEAD"] ->
+        conn |> put_resp_header("location", root) |> send_resp(302, "") |> halt()
+
+      _ ->
+        public(conn, conn.method, conn.path_info)
     end
   end
 
-  defp public(conn, method, []) when method in ["GET", "HEAD"] do
-    conn |> put_resp_header("location", "/infracoes") |> send_resp(302, "") |> halt()
+  defp root(host) do
+    cond do
+      host == Application.get_env(:devsnorte_admin_bot, :portal_host) -> "/infracoes"
+      host == Application.get_env(:devsnorte_admin_bot, :ranking_host) -> "/placar"
+      true -> nil
+    end
   end
 
-  defp public(conn, method, ["infracoes"]) when method in ["GET", "HEAD"], do: conn
-
-  defp public(conn, method, ["infracoes", page])
-       when method in ["GET", "HEAD"] and page in ["privacidade", "ranking"],
+  defp public(conn, method, [page])
+       when method in ["GET", "HEAD"] and page in ["infracoes", "placar"],
        do: conn
+
+  defp public(conn, method, ["infracoes", "privacidade"]) when method in ["GET", "HEAD"], do: conn
 
   defp public(conn, "POST", ["infracoes", action]) when action in ["entrar", "sair"], do: conn
   defp public(conn, "POST", ["infracoes", _, "revisao"]), do: conn

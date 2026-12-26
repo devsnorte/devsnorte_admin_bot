@@ -30,7 +30,7 @@ defmodule DevsnorteAdminBotWeb.Router do
 
     get "/infracoes", PortalController, :index
     get "/infracoes/privacidade", PortalController, :privacy
-    get "/infracoes/ranking", PortalController, :ranking
+    get "/placar", PortalController, :ranking
     post "/infracoes/entrar", PortalController, :login
     post "/infracoes/sair", PortalController, :logout
     post "/infracoes/:id/revisao", PortalController, :appeal
