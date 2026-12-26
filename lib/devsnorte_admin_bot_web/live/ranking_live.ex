@@ -42,7 +42,6 @@ defmodule DevsnorteAdminBotWeb.RankingLive do
       groups: groups,
       group: group,
       start: start,
-      finish: Date.add(start, 6),
       rows: if(group, do: Rankings.top(group, now), else: [])
     )
   end
@@ -78,10 +77,7 @@ defmodule DevsnorteAdminBotWeb.RankingLive do
             </select>
           </form>
           <h1 id="ranking-title">Ranking semanal</h1>
-          <p class="ranking-period">
-            <time datetime={Date.to_iso8601(@start)}>{Calendar.strftime(@start, "%d/%m")}</time>
-            a <time datetime={Date.to_iso8601(@finish)}>{Calendar.strftime(@finish, "%d/%m/%Y")}</time>
-          </p>
+          <.ranking_period start={@start} />
         </header>
 
         <p :if={@rows == []} class="empty">
@@ -93,32 +89,13 @@ defmodule DevsnorteAdminBotWeb.RankingLive do
             id={"rank-member-#{row.member_id}"}
             class={row.place == 1 && "standings-leader"}
           >
-            <.link navigate={~p"/members/#{row.member_id}"} class="standings-link">
-              <span class="standings-place">{row.place}º<span class="sr-only"> lugar</span></span>
-              <bdi class="standings-name">{Rankings.name(row)}</bdi>
-              <span class="standings-score">
-                <strong>{row.score}</strong>
-                <span>{if abs(row.score) == 1, do: "ponto", else: "pontos"}</span>
-              </span>
+            <.link navigate={~p"/members/#{row.member_id}"} class="standings-row">
+              <.standing row={row} />
             </.link>
           </li>
         </ol>
 
-        <details id="ranking-rules" class="ranking-rules">
-          <summary>Como os pontos são contados</summary>
-          <p :if={Policy.live_group?(@group)}>
-            No Devs Norte, conversas sobre tecnologia valem 3 pontos. Vagas, encontros e outras
-            mensagens da comunidade valem 1 ponto. Um assunto claramente fora de tecnologia e
-            da comunidade desconta 1 ponto. Respostas curtas usam as últimas seis mensagens
-            dos 15 minutos anteriores. Mensagens de assunto incerto ou sem texto valem 0 pontos.
-          </p>
-          <p :if={!Policy.live_group?(@group)}>Cada mensagem aprovada vale 1 ponto.</p>
-          <p>
-            A contagem é semanal, sem limite diário. Mensagens de administradores também contam.
-            Mensagens de voz e figurinhas com som ficam fora do ranking.
-            A semana começa na segunda-feira, à meia-noite, no horário de Belém.
-          </p>
-        </details>
+        <.ranking_rules group={@group} />
       </section>
     </Layouts.app>
     """

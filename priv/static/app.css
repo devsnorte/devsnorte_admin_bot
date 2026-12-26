@@ -236,21 +236,21 @@ time, .meta { font-size: .85rem; }
   background: var(--surface); font-variant-numeric: tabular-nums;
 }
 .standings li + li { border-block-start: 1px solid var(--line); }
-.standings li:first-child .standings-link { border-start-start-radius: .85rem; border-start-end-radius: .85rem; }
-.standings li:last-child .standings-link { border-end-start-radius: .85rem; border-end-end-radius: .85rem; }
-.standings-link {
+.standings li:first-child .standings-row { border-start-start-radius: .85rem; border-start-end-radius: .85rem; }
+.standings li:last-child .standings-row { border-end-start-radius: .85rem; border-end-end-radius: .85rem; }
+.standings-row {
   display: grid; grid-template-columns: 2.3rem minmax(0, 1fr) max-content;
   align-items: center; column-gap: clamp(.45rem, 2.2vw, 1rem);
   min-block-size: 3.45rem; padding: .5rem clamp(.65rem, 3vw, 1.35rem);
   text-decoration: none; color: var(--ink);
 }
-.standings-link:focus-visible { position: relative; z-index: 1; }
+.standings-row:focus-visible { position: relative; z-index: 1; }
 .standings-place { text-align: center; color: var(--muted); white-space: nowrap; font-weight: 570; }
 .standings-name { overflow-wrap: anywhere; line-height: 1.25; font-weight: 590; }
 .standings-score { display: grid; text-align: end; white-space: nowrap; line-height: 1.1; }
 .standings-score strong { font-size: 1.22rem; font-weight: 650; letter-spacing: -.035em; }
 .standings-score span { color: var(--muted); font-size: .78rem; }
-.standings-leader .standings-link { color: var(--mast-ink); background: var(--mast); min-block-size: 4.25rem; }
+.standings-leader .standings-row { color: var(--mast-ink); background: var(--mast); min-block-size: 4.25rem; }
 .standings-leader .standings-place {
   display: grid; align-items: center; min-block-size: 2.3rem; border-radius: 50%;
   color: #153d30; background: #d6efae; font-weight: 680;
@@ -258,7 +258,7 @@ time, .meta { font-size: .85rem; }
 .standings-leader .standings-name { font-size: 1.13rem; font-weight: 640; }
 .standings-leader .standings-score strong { color: #d6efae; font-size: 1.55rem; }
 .standings-leader .standings-score span { color: #d7e5d9; }
-.standings-link:hover .standings-name, .standings-link:focus-visible .standings-name { text-decoration: underline; }
+a.standings-row:hover .standings-name, a.standings-row:focus-visible .standings-name { text-decoration: underline; }
 .ranking-rules { margin-block-start: .65rem; color: var(--muted); font-size: .9rem; }
 .ranking-rules summary { width: fit-content; max-width: 100%; align-content: center; min-height: 2.75rem; padding-block: .7rem; }
 .ranking-rules p { max-inline-size: 62ch; padding-block: 0 .65rem; }
@@ -301,7 +301,7 @@ main.portal form { margin-top: .6rem; }
 .portal input { letter-spacing: .08em; text-transform: uppercase; }
 main.portal .btn { background: var(--mast); color: var(--mast-ink); min-height: 3rem; }
 main.portal .btn:hover { background: #205a43; }
-.privacy section { display: grid; gap: .75rem; padding-block-start: .75rem; }
+.privacy section, .member-ranking section { display: grid; gap: .75rem; padding-block-start: .75rem; }
 .privacy dl { margin: .25rem 0; border-block-end: 1px solid var(--line); }
 .privacy dl > div {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1rem;

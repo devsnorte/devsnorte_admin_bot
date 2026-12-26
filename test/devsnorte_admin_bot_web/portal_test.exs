@@ -2,7 +2,8 @@ defmodule DevsnorteAdminBotWeb.PortalTest do
   use DevsnorteAdminBotWeb.ConnCase, async: false
   import DevsnorteAdminBot.ModerationFixtures
   import Phoenix.LiveViewTest
-  alias DevsnorteAdminBot.{Bridge, Moderation, Portal, Repo, Signature}
+  alias DevsnorteAdminBot.{Bridge, Moderation, Portal, Rankings, Repo, Signature}
+  alias DevsnorteAdminBot.Identity.Membership
 
   setup {Req.Test, :set_req_test_from_context}
 
@@ -12,6 +13,7 @@ defmodule DevsnorteAdminBotWeb.PortalTest do
   end
 
   @code "ABCD2345EFGH6789"
+  @group "120363@g.us"
   defp issue(owner) do
     hash = Base.encode16(:crypto.hash(:sha256, @code), case: :lower)
 
@@ -135,6 +137,94 @@ defmodule DevsnorteAdminBotWeb.PortalTest do
     for text <- ["em simulação", owner.jid, owner.name, "ocorrência privada", @code] do
       refute page =~ text
     end
+  end
+
+  test "the ranking opens only for current participants of the group", %{conn: conn} do
+    ranking = "/infracoes/ranking"
+    anonymous = get(conn, ranking)
+    assert redirected_to(anonymous) == "/infracoes"
+    assert Phoenix.Flash.get(anonymous.assigns.flash, :info) =~ "Entre com seu código"
+
+    owner = member()
+    signed = login(conn, owner)
+
+    denied = fn ->
+      page = get(signed, ranking)
+      assert redirected_to(page) == "/infracoes"
+      assert Phoenix.Flash.get(page.assigns.flash, :error) =~ "só para participantes"
+    end
+
+    denied.()
+    message(owner, %{group_jid: "2@g.us"})
+    denied.()
+
+    message(owner, %{sent_at: DateTime.add(DateTime.utc_now(:second), -60)})
+    assert get(signed, ranking).status == 200
+
+    {:ok, :removed} = Membership.remove(%{member_id: owner.id, group_jid: @group})
+    denied.()
+
+    message(owner, %{sent_at: DateTime.add(DateTime.utc_now(:second), 1)})
+    assert get(signed, ranking).status == 200
+  end
+
+  test "an identity linked to a member counts as that participant" do
+    m = member()
+    message(m)
+    refute Membership.member?(["999@lid"], @group)
+    Membership.observe(m, @group, "999@lid")
+    assert Membership.member?(["999@lid"], @group)
+    refute Membership.member?([], @group)
+  end
+
+  test "the ranking shows this week and all time without exposing members", %{conn: conn} do
+    owner = member(%{name: "Dona"})
+    monday = Rankings.week_start(DateTime.utc_now()) |> Rankings.day_start()
+    point = %{status: :ok, ranking_topic: :community}
+    message(owner, point)
+    message(member(%{name: "5591987654321"}), point)
+
+    message(
+      member(%{name: "Antiga"}),
+      Map.put(point, :sent_at, DateTime.add(monday, -1, :day))
+    )
+
+    signed = login(conn, owner)
+    assert get(signed, "/infracoes").resp_body =~ ~s(href="/infracoes/ranking")
+    page = get(signed, "/infracoes/ranking")
+    html = html_response(page, 200)
+    document = LazyHTML.from_document(html)
+    section = &(document |> LazyHTML.query(&1) |> LazyHTML.text())
+
+    for id <- ["#weekly-ranking", "#global-ranking"] do
+      assert section.(id) =~ "Dona"
+      assert section.(id) =~ "Participante #"
+    end
+
+    refute section.("#weekly-ranking") =~ "Antiga"
+    assert section.("#global-ranking") =~ "Antiga"
+    assert html =~ "Como os pontos são contados"
+    refute html =~ "/members/"
+    refute html =~ "rank-member"
+    refute html =~ "5591987654321"
+    refute html =~ "LiveSocket"
+    refute html =~ "<script"
+    assert get_resp_header(page, "cache-control") == ["private, no-store"]
+
+    assert get(conn, "/infracoes/privacidade").resp_body =~ "rankings semanal e global"
+    refute get(conn, "/infracoes").resp_body =~ "/infracoes/ranking"
+  end
+
+  test "the dedicated host serves the ranking for reading only", %{conn: conn} do
+    key = :portal_host
+    old = Application.get_env(:devsnorte_admin_bot, key)
+    on_exit(fn -> Application.put_env(:devsnorte_admin_bot, key, old) end)
+    Application.put_env(:devsnorte_admin_bot, key, "portal.example.org")
+    owner = member()
+    message(owner)
+    signed = login(%{conn | host: "portal.example.org"}, owner)
+    assert get(signed, "/infracoes/ranking").status == 200
+    assert post(signed, "/infracoes/ranking", %{}).status == 404
   end
 
   test "admin access remains separate from the public page", %{conn: conn} do

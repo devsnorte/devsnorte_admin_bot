@@ -57,7 +57,7 @@ defmodule DevsnorteAdminBot.DailyRanking do
     lines =
       Enum.map(rows, fn row ->
         unit = if row.score == 1, do: "ponto", else: "pontos"
-        "#{row.place}º · #{public_name(row)} — #{row.score} #{unit}"
+        "#{row.place}º · #{row.name} — #{row.score} #{unit}"
       end)
 
     Enum.join(
@@ -68,18 +68,5 @@ defmodule DevsnorteAdminBot.DailyRanking do
       ],
       "\n"
     )
-  end
-
-  defp public_name(row) do
-    raw = row.name || ""
-
-    if String.contains?(raw, "@") or String.length(String.replace(raw, ~r/\D/u, "")) >= 7 do
-      "Participante ##{row.member_id}"
-    else
-      clean = raw |> String.replace(~r/[^\p{L}\p{M}\p{N}'’-]+/u, " ") |> String.trim()
-      # Limit codepoints so even a single long grapheme can't exceed the bridge payload.
-      clean = clean |> String.to_charlist() |> Enum.take(45) |> List.to_string() |> String.trim()
-      Rankings.name(%{row | name: clean})
-    end
   end
 end

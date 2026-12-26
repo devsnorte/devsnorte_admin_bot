@@ -1,7 +1,7 @@
 defmodule DevsnorteAdminBot.Identity.Membership do
   import Ecto.Query
   alias DevsnorteAdminBot.Repo
-  alias DevsnorteAdminBot.Moderation.Member
+  alias DevsnorteAdminBot.Moderation.{Member, Message}
 
   def observe(member, group, alternate) do
     Repo.insert_all("memberships", [%{member_id: member.id, group_jid: group}],
@@ -41,6 +41,31 @@ defmodule DevsnorteAdminBot.Identity.Membership do
     else
       Repo.exists?(from m in Member, where: m.id == ^id and m.status == :removed)
     end
+  end
+
+  @doc "Whether one of these identities posted in the group and was not removed since."
+  def member?(jids, group) do
+    known = from i in "member_identities", where: i.jid in ^jids, select: i.member_id
+
+    Repo.exists?(
+      from m in Message,
+        join: p in Member,
+        on: p.id == m.member_id,
+        where: m.group_jid == ^group and (p.jid in ^jids or p.id in subquery(known)),
+        where: p.id not in subquery(gone(group))
+    )
+  end
+
+  @doc "Query for the ids of members the bot removed from the group who have not posted since."
+  def gone(group) do
+    from s in "memberships",
+      left_join: m in Message,
+      # datetime() because the two columns are not stored in the same text format.
+      on:
+        m.member_id == s.member_id and m.group_jid == s.group_jid and
+          fragment("datetime(?) > datetime(?)", m.sent_at, s.removed_at),
+      where: s.group_jid == ^group and not is_nil(s.removed_at) and is_nil(m.id),
+      select: s.member_id
   end
 
   def remove(action) do

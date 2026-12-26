@@ -3,6 +3,8 @@ defmodule DevsnorteAdminBotWeb.PortalHTML do
   import DevsnorteAdminBotWeb.Components
   alias DevsnorteAdminBot.Moderation.Policy
 
+  attr :signed_in, :boolean, required: true
+
   defp portal_header(assigns) do
     ~H"""
     <header class="masthead">
@@ -11,7 +13,7 @@ defmodule DevsnorteAdminBotWeb.PortalHTML do
           <span class="north-mark" aria-hidden="true"></span>
           <div><strong>Devs Norte</strong><span>Área do membro</span></div>
         </div>
-        <.form :if={@items} for={%{}} action={~p"/infracoes/sair"}>
+        <.form :if={@signed_in} for={%{}} action={~p"/infracoes/sair"}>
           <button class="btn">Sair</button>
           <button class="btn" name="all" value="true">Sair de todos</button>
         </.form>
@@ -22,7 +24,7 @@ defmodule DevsnorteAdminBotWeb.PortalHTML do
 
   def index(assigns) do
     ~H"""
-    <.portal_header items={@items} />
+    <.portal_header signed_in={@items != nil} />
     <main class="container portal">
       <h1>Minhas infrações</h1>
       <p>O bot analisa mensagens do grupo para moderar as conversas e calcular o ranking.
@@ -31,6 +33,7 @@ defmodule DevsnorteAdminBotWeb.PortalHTML do
       <p :if={msg = Phoenix.Flash.get(@flash, :info)} class="banner-ok" role="status">{msg}</p>
       <p :if={msg = Phoenix.Flash.get(@flash, :error)} class="banner-danger" role="alert">{msg}</p>
       <%= if @items do %>
+        <.link href={~p"/infracoes/ranking"}>Ranking do Devs Norte</.link>
         <p class="muted">As infrações contam por {Policy.strike_window_days()} dias. Você pode pedir uma revisão por infração.</p>
         <p :if={@items == []} class="empty">Nenhuma infração registrada para este WhatsApp.</p>
         <article :for={item <- @items} class="review-item">
@@ -53,7 +56,7 @@ defmodule DevsnorteAdminBotWeb.PortalHTML do
         </article>
         <.link :if={@cursor} href={~p"/infracoes?#{[antes: @cursor]}"}>Infrações anteriores</.link>
       <% else %>
-        <p>Confirme seu WhatsApp para consultar o histórico e pedir uma revisão aos admins.</p>
+        <p>Confirme seu WhatsApp para consultar o histórico, pedir uma revisão aos admins e ver o ranking.</p>
         <section class="review-item">
           <h2>Peça seu código</h2>
           <p>Envie <strong>/infracoes</strong> em uma conversa privada com o bot do Devs Norte. O código vale por 5 minutos.</p>
@@ -69,9 +72,62 @@ defmodule DevsnorteAdminBotWeb.PortalHTML do
     """
   end
 
+  def ranking(assigns) do
+    ~H"""
+    <.portal_header signed_in={true} />
+    <main class="container portal member-ranking">
+      <.link href={~p"/infracoes"}>Minhas infrações</.link>
+      <h1>Ranking do Devs Norte</h1>
+
+      <section id="weekly-ranking" aria-labelledby="weekly-ranking-title">
+        <h2 id="weekly-ranking-title">Ranking semanal</h2>
+        <.ranking_period start={@start} />
+        <p :if={@weekly == []} class="empty">Ninguém pontuou nesta semana.</p>
+        <.member_standings
+          :if={@weekly != []}
+          rows={@weekly}
+          label="Até dez participantes com mais pontos na semana"
+        />
+      </section>
+
+      <section id="global-ranking" aria-labelledby="global-ranking-title">
+        <h2 id="global-ranking-title">Ranking global</h2>
+        <p class="muted">Soma dos pontos de todas as semanas.</p>
+        <p :if={@all_time == []} class="empty">Ninguém pontuou ainda.</p>
+        <.member_standings
+          :if={@all_time != []}
+          rows={@all_time}
+          label="Até dez participantes com mais pontos no total"
+        />
+      </section>
+
+      <.ranking_rules group={@group}>
+        <p>
+          O ranking global soma os pontos de todas as semanas. Antes de 07/12/2026, cada mensagem
+          aprovada valia 1 ponto.
+        </p>
+      </.ranking_rules>
+    </main>
+    """
+  end
+
+  attr :rows, :list, required: true
+  attr :label, :string, required: true
+
+  # Unlike the admin list, rows are not links and carry no member ids.
+  defp member_standings(assigns) do
+    ~H"""
+    <ol class="standings" role="list" aria-label={@label}>
+      <li :for={row <- @rows} class={row.place == 1 && "standings-leader"}>
+        <div class="standings-row"><.standing row={row} /></div>
+      </li>
+    </ol>
+    """
+  end
+
   def privacy(assigns) do
     ~H"""
-    <.portal_header items={nil} />
+    <.portal_header signed_in={false} />
     <main class="container portal privacy">
       <.link href={~p"/infracoes"}>Minhas infrações</.link>
       <h1>Privacidade no Devs Norte</h1>
@@ -91,6 +147,8 @@ defmodule DevsnorteAdminBotWeb.PortalHTML do
         <p>
           Administradores e moderadores com acesso ao painel podem consultar mensagens, mídias,
           infrações e pedidos de revisão. O ranking diário pode mostrar seu nome e sua pontuação no grupo.
+          Os rankings semanal e global mostram esses dados na área do membro a quem já enviou
+          mensagem no grupo e entra com o código.
         </p>
       </section>
 

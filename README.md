@@ -23,6 +23,12 @@ A página mostra as infrações vinculadas aos identificadores da conta no Whats
 
 Consulte a [configuração do portal](deploy/README.md#portal-do-membro) para habilitar o comando.
 
+## Ranking
+
+Entre com o código do portal e abra `/infracoes/ranking`, ou use o link em **Minhas infrações**. A página mostra os dez primeiros da semana atual, de segunda a domingo no horário de Belém, e do **Ranking global**, que soma os pontos de todas as semanas.
+
+Abre a página quem já enviou uma mensagem no Devs Norte e não foi removido pelo bot depois disso. Quem o bot removeu também sai de todos os rankings, inclusive o do painel e o post diário, até enviar uma nova mensagem no grupo. O bot só registra as remoções que ele mesmo faz, então quem sai do grupo por conta própria mantém o acesso e continua nas listas.
+
 ## Privacidade
 
 O aviso em `/infracoes/privacidade` é público e dispensa código. Ele explica quais dados o bot recebe, o uso de IA, o ranking, o acesso da moderação e como pedir ajuda. A página reflete a configuração de limpeza da instalação.

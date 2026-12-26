@@ -2,6 +2,9 @@ defmodule DevsnorteAdminBotWeb.Components do
   @moduledoc "Shared moderation dashboard components and formatting."
   use DevsnorteAdminBotWeb, :html
 
+  alias DevsnorteAdminBot.Moderation.Policy
+  alias DevsnorteAdminBot.Rankings
+
   @icons %{
     "members" =>
       "M16 20v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M14 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M17 5a3.5 3.5 0 0 1 0 7 M19 15a4 4 0 0 1 2 3.5V20",
@@ -77,6 +80,56 @@ defmodule DevsnorteAdminBotWeb.Components do
   end
 
   defp nonblank(_value), do: nil
+
+  attr :row, :map, required: true
+
+  def standing(assigns) do
+    ~H"""
+    <span class="standings-place">{@row.place}º<span class="sr-only"> lugar</span></span>
+    <bdi class="standings-name">{Rankings.name(@row)}</bdi>
+    <span class="standings-score">
+      <strong>{@row.score}</strong>
+      <span>{if abs(@row.score) == 1, do: "ponto", else: "pontos"}</span>
+    </span>
+    """
+  end
+
+  attr :start, Date, required: true, doc: "the Monday that opens the week"
+
+  def ranking_period(assigns) do
+    assigns = assign(assigns, :finish, Date.add(assigns.start, 6))
+
+    ~H"""
+    <p class="ranking-period">
+      <time datetime={Date.to_iso8601(@start)}>{Calendar.strftime(@start, "%d/%m")}</time>
+      a <time datetime={Date.to_iso8601(@finish)}>{Calendar.strftime(@finish, "%d/%m/%Y")}</time>
+    </p>
+    """
+  end
+
+  attr :group, :string, required: true
+  slot :inner_block
+
+  def ranking_rules(assigns) do
+    ~H"""
+    <details id="ranking-rules" class="ranking-rules">
+      <summary>Como os pontos são contados</summary>
+      <p :if={Policy.live_group?(@group)}>
+        No Devs Norte, conversas sobre tecnologia valem 3 pontos. Vagas, encontros e outras
+        mensagens da comunidade valem 1 ponto. Um assunto claramente fora de tecnologia e
+        da comunidade desconta 1 ponto. Respostas curtas usam as últimas seis mensagens
+        dos 15 minutos anteriores. Mensagens de assunto incerto ou sem texto valem 0 pontos.
+      </p>
+      <p :if={!Policy.live_group?(@group)}>Cada mensagem aprovada vale 1 ponto.</p>
+      <p>
+        A contagem é semanal, sem limite diário. Mensagens de administradores também contam.
+        Mensagens de voz e figurinhas com som ficam fora do ranking.
+        A semana começa na segunda-feira, à meia-noite, no horário de Belém.
+      </p>
+      {render_slot(@inner_block)}
+    </details>
+    """
+  end
 
   attr :message, :map, required: true
 

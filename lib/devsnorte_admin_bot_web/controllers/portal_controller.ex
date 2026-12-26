@@ -1,6 +1,8 @@
 defmodule DevsnorteAdminBotWeb.PortalController do
   use DevsnorteAdminBotWeb, :controller
-  alias DevsnorteAdminBot.{Moderation, Portal, Privacy.Retention}
+  alias DevsnorteAdminBot.{Moderation, Portal, Privacy.Retention, Rankings}
+  alias DevsnorteAdminBot.Identity.Membership
+  alias DevsnorteAdminBot.Moderation.Policy
 
   plug :no_store
   plug :limit when action in [:login, :appeal]
@@ -42,6 +44,35 @@ defmodule DevsnorteAdminBotWeb.PortalController do
       whatsapp: whatsapp,
       items: items
     )
+  end
+
+  def ranking(conn, _) do
+    group = Policy.live_group_jid()
+    jids = Portal.identities(get_session(conn, :portal_token))
+
+    cond do
+      jids == [] ->
+        back(conn, :info, "Entre com seu código para ver o ranking.")
+
+      not Membership.member?(jids, group) ->
+        back(
+          conn,
+          :error,
+          "O ranking é só para participantes do Devs Norte. Se você está no grupo, envie uma mensagem lá e tente de novo."
+        )
+
+      true ->
+        now = DateTime.utc_now(:second)
+
+        render(conn, :ranking,
+          portal: true,
+          page_title: "Ranking",
+          group: group,
+          start: Rankings.week_start(now),
+          weekly: group |> Rankings.top(now) |> Rankings.for_members(),
+          all_time: group |> Rankings.all_time(now) |> Rankings.for_members()
+        )
+    end
   end
 
   def privacy(conn, _) do
