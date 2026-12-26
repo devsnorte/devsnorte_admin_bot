@@ -56,15 +56,10 @@ defmodule DevsnorteAdminBot.Identity.Membership do
     )
   end
 
-  @doc "Query for the ids of members the bot removed from the group who have not posted since."
+  @doc "Query for the ids of members the bot removed from the group who have not come back."
   def gone(group) do
     from s in "memberships",
-      left_join: m in Message,
-      # datetime() because the two columns are not stored in the same text format.
-      on:
-        m.member_id == s.member_id and m.group_jid == s.group_jid and
-          fragment("datetime(?) > datetime(?)", m.sent_at, s.removed_at),
-      where: s.group_jid == ^group and not is_nil(s.removed_at) and is_nil(m.id),
+      where: s.group_jid == ^group and not is_nil(s.removed_at),
       select: s.member_id
   end
 
@@ -79,5 +74,25 @@ defmodule DevsnorteAdminBot.Identity.Membership do
     )
 
     {:ok, :removed}
+  end
+
+  @doc """
+  Clears a removal when the member sends something to that group after it: an admin added
+  them back. A message sent before the removal but delivered late changes nothing.
+  """
+  def restore(member, group, sent_at) do
+    removal =
+      from s in "memberships",
+        where: s.member_id == ^member.id and s.group_jid == ^group,
+        # datetime() because stored removal times come in two text formats.
+        where: fragment("datetime(?) < datetime(?)", s.removed_at, ^sent_at)
+
+    with {1, _} <- Repo.update_all(removal, set: [removed_at: nil]) do
+      Repo.update_all(from(m in Member, where: m.id == ^member.id),
+        set: [status: :active, removed_at: nil]
+      )
+    end
+
+    :ok
   end
 end

@@ -78,6 +78,7 @@ defmodule DevsnorteAdminBot.Moderation do
 
       with {:ok, incoming} <- Ecto.Changeset.apply_action(changeset, :insert) do
         Membership.observe(member, incoming.group_jid, [incoming.sender_jid, attrs["sender_alt"]])
+        Membership.restore(member, incoming.group_jid, incoming.sent_at)
         reconcile(Repo.get(Message, incoming.id), incoming, edited?)
       end
     end)
@@ -183,7 +184,8 @@ defmodule DevsnorteAdminBot.Moderation do
   defp reset_ranking_topic(_message, changes), do: Keyword.put(changes, :ranking_topic, nil)
 
   # Name follows the latest push name. WhatsApp often addresses senders by LID with no phone
-  # alternate, so a null incoming phone must never erase a known one. Status is never touched.
+  # alternate, so a null incoming phone must never erase a known one. Status is never touched
+  # here: only `Membership.restore/3` can tell a return from a late delivery.
   defp member_upsert do
     from(m in Member,
       update: [

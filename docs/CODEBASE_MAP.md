@@ -111,6 +111,7 @@ A stale compare-and-set rolls all of it back and returns `{:ok, :stale}`.
 
 - `action_kinds/1`: `:strike` gives `[:delete_message]`. `:strike_and_ban` and `:ban` give `[:delete_message, :remove_member]`.
 - `reject_duplicate_removal` drops `:remove_member` if the member is already removed or a removal is pending.
+- `Membership.restore/3`, called by `ingest/1`, clears a removal when the member sends something to that group after it. Late deliveries change nothing.
 - `infringement_category/1` is explicit, with no `String.to_atom`. A missing clause crashes the strike path.
 
 ### Schemas (`moderation/*.ex`)

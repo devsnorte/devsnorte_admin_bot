@@ -164,7 +164,7 @@ defmodule DevsnorteAdminBotWeb.PortalTest do
     {:ok, :removed} = Membership.remove(%{member_id: owner.id, group_jid: @group})
     denied.()
 
-    message(owner, %{sent_at: DateTime.add(DateTime.utc_now(:second), 1)})
+    Membership.restore(owner, @group, DateTime.add(DateTime.utc_now(:second), 1))
     assert get(signed, ranking).status == 200
   end
 

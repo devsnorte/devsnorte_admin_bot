@@ -1,6 +1,7 @@
 defmodule DevsnorteAdminBot.ModerationTest do
   use DevsnorteAdminBot.DataCase, async: false
 
+  alias DevsnorteAdminBot.Identity.Membership
   alias DevsnorteAdminBot.Moderation
   alias DevsnorteAdminBot.Moderation.{Infringement, Member, Message, ModerateWorker}
   alias DevsnorteAdminBot.Repo
@@ -67,6 +68,31 @@ defmodule DevsnorteAdminBot.ModerationTest do
     Member |> Repo.one!() |> Ecto.Changeset.change(status: :removed) |> Repo.update!()
     assert {:ok, :new} = Moderation.ingest(attrs(%{"id" => "3EB0A2"}))
     assert [%Member{status: :removed}] = Repo.all(Member)
+  end
+
+  test "a message sent to the group after the removal brings the member back" do
+    group = attrs()["group_jid"]
+    assert {:ok, :new} = Moderation.ingest(attrs())
+    member = Repo.one!(Member)
+    now = DateTime.utc_now(:second)
+    assert {:ok, :removed} = Membership.remove(%{member_id: member.id, group_jid: group})
+    Repo.update!(Ecto.Changeset.change(member, status: :removed, removed_at: now))
+
+    post = fn id, seconds, overrides ->
+      sent_at = now |> DateTime.add(seconds) |> DateTime.to_iso8601()
+      attrs(Map.merge(%{"id" => id, "sent_at" => sent_at}, overrides)) |> Moderation.ingest()
+    end
+
+    # Delivered late, or sent to another group: neither says anything about this removal.
+    assert {:ok, :new} = post.("LATE", -60, %{})
+    assert {:error, :already_removed} = Moderation.ban_member(member.id, "admin@x")
+    assert {:ok, :new} = post.("ELSEWHERE", 60, %{"group_jid" => "2@g.us"})
+    assert Repo.reload!(member).status == :removed
+    assert Membership.removed?(member.id, group)
+
+    assert {:ok, :new} = post.("BACK", 120, %{})
+    assert %Member{status: :active, removed_at: nil} = Repo.reload!(member)
+    assert {:ok, %{group_jid: ^group}} = Moderation.ban_member(member.id, "admin@x")
   end
 
   test "invalid payload returns a changeset and persists nothing" do

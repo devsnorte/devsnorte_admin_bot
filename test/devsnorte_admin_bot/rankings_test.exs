@@ -177,7 +177,15 @@ defmodule DevsnorteAdminBot.RankingsTest do
     assert rankings.() == [[{1, second.id}, {2, third.id}]]
 
     # Any new message shows an admin added them back, even one that earns no points.
-    message(gone, %{status: :ok, kind: :voice_note, sent_at: @now})
+    back = %{
+      "id" => "back",
+      "sender_jid" => gone.jid,
+      "group_jid" => @group,
+      "kind" => "voice_note",
+      "sent_at" => DateTime.to_iso8601(@now)
+    }
+
+    assert {:ok, :new} = Moderation.ingest(back)
     assert rankings.() == [everyone]
   end
 
