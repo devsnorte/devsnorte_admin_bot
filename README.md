@@ -17,7 +17,7 @@ Para receber mensagens, configure a [integração com WhatsApp](bridge/README.md
 
 ## Minhas infrações
 
-Envie `/infracoes` no privado do bot e abra o endereço que ele enviar. Cole o código de uso único em `/infracoes` dentro de cinco minutos. A sessão dura 30 minutos e pode ser encerrada em **Sair**.
+Envie `/infracoes` no privado do bot. Abra o link da primeira mensagem e cole na página o código que vem sozinho na segunda. O código é de uso único e vale por cinco minutos. A sessão dura 30 minutos e pode ser encerrada em **Sair**.
 
 A página mostra as infrações vinculadas aos identificadores da conta no WhatsApp. Em **Solicitar revisão**, explique o contexto e envie o pedido. Cada infração aceita um pedido. Acompanhe a decisão voltando à página. Os admins podem manter ou anular a infração em **Revisão**. A anulação não recoloca ninguém no grupo.
 
@@ -25,7 +25,7 @@ Consulte a [configuração do portal](deploy/README.md#portal-do-membro) para ha
 
 ## Ranking
 
-Envie `/ranking` no privado do bot, abra o endereço que ele enviar e cole o código de uso único. A página mostra os dez primeiros da semana atual, de segunda a domingo no horário de Belém, e do **Ranking global**, que soma os pontos de todas as semanas. Ela fica em `/placar`, separada de **Minhas infrações**, e pode ter um [domínio próprio](deploy/README.md#portal-do-membro).
+Envie `/ranking` no privado do bot. Abra o link da primeira mensagem e cole na página o código da segunda. A página mostra os dez primeiros da semana atual, de segunda a domingo no horário de Belém, e do **Ranking global**, que soma os pontos de todas as semanas. Ela fica em `/placar`, separada de **Minhas infrações**, e pode ter um [domínio próprio](deploy/README.md#portal-do-membro).
 
 Abre a página quem já enviou uma mensagem no Devs Norte e não foi removido pelo bot depois disso. Quem o bot removeu também sai de todos os rankings, inclusive o do painel e o post diário, até enviar uma nova mensagem no grupo. O bot só registra as remoções que ele mesmo faz, então quem sai do grupo por conta própria mantém o acesso e continua nas listas.
 

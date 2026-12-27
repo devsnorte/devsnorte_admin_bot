@@ -54,6 +54,15 @@ func portalCommand(e *events.Message) string {
 	return strings.ToLower(strings.TrimSpace(*text))
 }
 
+func (p portalPage) sendAccess(code string, send func(string) error) error {
+	instructions := "Devs Norte · " + p.title + "\n" + p.url +
+		"\n\nCopie o código da próxima mensagem e cole no site. Ele é de uso único e vale por 5 minutos. Não compartilhe com ninguém."
+	if err := send(instructions); err != nil {
+		return err
+	}
+	return send(code)
+}
+
 func (b *bridge) servePortal(client *whatsmeow.Client) {
 	// Only this worker writes the cooldowns. Discard idle senders on each request.
 	cooldown := make(map[types.JID]time.Time)
@@ -83,8 +92,11 @@ func (b *bridge) servePortal(client *whatsmeow.Client) {
 			}
 			code, ok := b.registerCode(ctx, sender, alt)
 			if ok {
-				text := "Devs Norte · " + r.page.title + "\n" + r.page.url + "\n\nCódigo de uso único\n" + code + "\n\nVale por 5 minutos. Não compartilhe com ninguém."
-				if _, err := client.SendMessage(ctx, sender, &waE2E.Message{Conversation: proto.String(text)}); err != nil {
+				err := r.page.sendAccess(code, func(text string) error {
+					_, err := client.SendMessage(ctx, sender, &waE2E.Message{Conversation: proto.String(text)})
+					return err
+				})
+				if err != nil {
 					log.Print("portal: private reply failed")
 				}
 			} else {

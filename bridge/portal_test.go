@@ -57,6 +57,23 @@ func TestPortalCommandsOpenTheirOwnPage(t *testing.T) {
 			if r.page != want {
 				t.Errorf("%q opened %+v, want %+v", text, r.page, want)
 			}
+			const code = "ABCDEF234567GHIJ"
+			var messages []string
+			err := r.page.sendAccess(code, func(message string) error {
+				messages = append(messages, message)
+				return nil
+			})
+			if err != nil || len(messages) != 2 || messages[1] != code {
+				t.Fatalf("%q should send the code alone in the second message", text)
+			}
+			for _, part := range []string{want.title, want.url, "5 minutos", "Não compartilhe"} {
+				if !strings.Contains(messages[0], part) {
+					t.Errorf("%q missing %q in the first message", text, part)
+				}
+			}
+			if strings.Contains(messages[0], code) {
+				t.Errorf("%q included the code in the first message", text)
+			}
 		default:
 			t.Errorf("%q was ignored", text)
 		}
@@ -70,6 +87,17 @@ func TestPortalCommandsOpenTheirOwnPage(t *testing.T) {
 	}
 	if len(portalPages("", " ")) != 0 {
 		t.Error("enabled a command without a URL")
+	}
+}
+
+func TestPortalStopsIfInstructionsFail(t *testing.T) {
+	calls := 0
+	err := (portalPage{}).sendAccess("ABCDEF234567GHIJ", func(string) error {
+		calls++
+		return context.Canceled
+	})
+	if err != context.Canceled || calls != 1 {
+		t.Fatal("expected to stop after the first send failed")
 	}
 }
 
