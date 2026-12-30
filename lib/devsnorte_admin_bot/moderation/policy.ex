@@ -9,23 +9,31 @@ defmodule DevsnorteAdminBot.Moderation.Policy do
   @deletion_threshold 85
   def deletion_threshold, do: @deletion_threshold
 
-  @spec decide(map(), non_neg_integer()) :: outcome()
-  def decide(%{"violation" => false}, _active_strikes), do: :none
-  def decide(%{"category" => "none"}, _active_strikes), do: :review
+  # Confirmation comes from the authorized review transaction, never a field in the verdict.
+  @spec decide(map(), non_neg_integer(), :automatic | :confirmed) :: outcome()
+  def decide(verdict, strikes, source \\ :automatic)
+  def decide(%{"violation" => false}, _, _), do: :none
+  def decide(%{"category" => "none"}, _, _), do: :review
 
-  def decide(%{"confirmed_by" => actor} = verdict, strikes) when is_binary(actor),
-    do: penalty(verdict, strikes)
+  def decide(verdict, strikes, :confirmed), do: penalty(verdict, strikes)
 
-  def decide(%{"category" => category}, _) when category in ["sales", "group_status"], do: :review
+  def decide(%{"confirmed_by" => _}, _, :automatic), do: :review
 
   def decide(
-        %{"violation" => true, "standalone_violation" => true, "confidence" => c} = verdict,
-        strikes
+        %{
+          "violation" => true,
+          "standalone_violation" => true,
+          "confidence" => c,
+          "category" => category
+        } = verdict,
+        strikes,
+        :automatic
       )
-      when is_integer(c) and c > @deletion_threshold and c <= 100,
+      when category in ~w(bet piracy political conduct audio voice_note sound_sticker) and
+             is_integer(c) and c > @deletion_threshold and c <= 100,
       do: penalty(verdict, strikes)
 
-  def decide(_, _), do: :review
+  def decide(_, _, _), do: :review
 
   defp penalty(verdict, active_strikes) do
     cond do

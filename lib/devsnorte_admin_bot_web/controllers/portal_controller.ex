@@ -112,7 +112,7 @@ defmodule DevsnorteAdminBotWeb.PortalController do
         back(conn, :error, "Sua sessão expirou. Peça outro código.")
 
       jids ->
-        case Moderation.request_review(jids, id, params["appeal"]) do
+        case Moderation.request_review(jids, id, params["appeal"], params["appeal_context"]) do
           :ok -> back(conn, :info, "Pedido enviado aos admins. Consulte o resultado aqui.")
           {:error, :invalid} -> back(conn, :error, "Explique seu pedido em até 1.000 caracteres.")
           _ -> back(conn, :error, "Esta infração não está disponível para revisão.")

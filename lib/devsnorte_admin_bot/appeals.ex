@@ -1,26 +1,89 @@
 defmodule DevsnorteAdminBot.Appeals do
   import Ecto.Query
   alias DevsnorteAdminBot.{Appeal, Audit, Repo, Roles}
-  alias DevsnorteAdminBot.Moderation.Infringement
+  alias DevsnorteAdminBot.Moderation.{AIInput, Infringement, Policy, ReviewFeedback}
   alias DevsnorteAdminBot.Enforcement.Eligibility
 
   @public %{
-    bet: "Divulgação de apostas.",
-    piracy: "Compartilhamento de conteúdo sem autorização.",
-    political: "Publicação de conteúdo político.",
-    conduct: "Violação das regras de convivência.",
-    sales: "Divulgação comercial sem autorização confirmada.",
-    group_status: "Publicação de Status sem autorização confirmada.",
-    sound_sticker: "Envio de figurinha com som.",
-    voice_note: "Envio de mensagem de voz.",
-    audio: "Envio de arquivo de áudio."
+    bet:
+      "A mensagem foi interpretada como divulgação de apostas. Só conversar sobre uma loteria, por exemplo, é permitido.",
+    piracy:
+      "A mensagem foi marcada por possível compartilhamento de material sem autorização. Se o material é gratuito e de uma fonte oficial, você pode explicar de onde ele veio.",
+    political:
+      "A mensagem foi interpretada como conteúdo político. Notícias técnicas sobre regulação de tecnologia são permitidas.",
+    conduct:
+      "A mensagem foi marcada pela regra de convivência, que proíbe ataques pessoais, assédio, discriminação, ameaças e conteúdo sexual.",
+    sales:
+      "A mensagem foi entendida como uma oferta de venda. Para vender no grupo, é preciso combinar antes com os admins.",
+    group_status:
+      "Para publicar um Status no grupo, é preciso ter autorização prévia dos admins.",
+    sound_sticker: "Detectei som na figurinha. No grupo, a gente só aceita figurinhas sem som.",
+    voice_note: "O grupo não permite mensagens de voz. Você pode mandar o recado por escrito.",
+    audio: "O grupo não permite arquivos de áudio. Você pode compartilhar o conteúdo por escrito."
   }
+
   defp owned(jids) do
     members = from i in "member_identities", where: i.jid in ^jids, select: i.member_id
 
     from i in Infringement,
       join: m in assoc(i, :member),
       where: m.jid in ^jids or i.member_id in subquery(members)
+  end
+
+  def recorded_at(at),
+    do: Calendar.strftime(DateTime.add(at, -3, :hour), "%d/%m/%Y às %H:%M (Belém)")
+
+  # Only fixed wording may leave the admin panel, even when the rationale quotes someone.
+  defp public_reason(%{category: :conduct, reason: reason}) when is_binary(reason) do
+    if ReviewFeedback.insult_only?(reason) do
+      "A mensagem foi interpretada como uma ofensa a outra pessoa. Criticar uma ideia ou o código é permitido."
+    else
+      @public.conduct
+    end
+  end
+
+  defp public_reason(item), do: Map.fetch!(@public, item.category)
+
+  def explanation(jids) do
+    latest =
+      from i in owned(jids),
+        order_by: [desc: i.id],
+        limit: 1,
+        select: map(i, [:inserted_at, :category, :reason, :voided_at, :upheld_at, :appealed_at])
+
+    case Repo.one(latest) do
+      nil ->
+        "Oi! Não encontrei infrações para este WhatsApp. Se você recebeu um aviso por mandar várias figurinhas seguidas, esse aviso não conta como infração."
+
+      item ->
+        "Oi! A última infração que encontrei no seu histórico é de #{recorded_at(item.inserted_at)}. " <>
+          public_reason(item) <> "\n\n" <> next_step(item)
+    end
+  end
+
+  defp next_step(%{voided_at: at}) when not is_nil(at),
+    do:
+      "Desculpa pelo engano. Os admins já anularam essa infração e ela não conta mais para o limite."
+
+  defp next_step(item) do
+    cutoff = DateTime.add(DateTime.utc_now(:second), -Policy.strike_window_days(), :day)
+
+    expired =
+      if DateTime.before?(item.inserted_at, cutoff),
+        do: "Ela já expirou e não conta mais para o limite. ",
+        else: ""
+
+    expired <>
+      cond do
+        item.upheld_at ->
+          "Os admins analisaram seu pedido e mantiveram a infração. Você pode conferir a decisão no link abaixo."
+
+        item.appealed_at ->
+          "Seu pedido já está com os admins. Você pode acompanhar a decisão no link abaixo."
+
+        true ->
+          "Posso ter entendido errado. Se foi o caso, abra o link, toque em *Solicitar revisão* e conte aos admins o que estava acontecendo na conversa."
+      end
   end
 
   def history(jids, cursor) do
@@ -33,8 +96,10 @@ defmodule DevsnorteAdminBot.Appeals do
         select: %{
           id: i.id,
           category: i.category,
+          reason: i.reason,
           inserted_at: i.inserted_at,
           appeal: a.request,
+          appeal_context: a.context,
           requested: not is_nil(a.id),
           response: a.response,
           voided_at: i.voided_at,
@@ -48,7 +113,12 @@ defmodule DevsnorteAdminBot.Appeals do
       end
 
     {items, more} = query |> Repo.all() |> Enum.split(20)
-    page = Enum.map(items, &Map.put(&1, :public_reason, Map.fetch!(@public, &1.category)))
+
+    page =
+      Enum.map(items, fn item ->
+        item |> Map.delete(:reason) |> Map.put(:public_reason, public_reason(item))
+      end)
+
     {page, if(more != [], do: List.last(page).id)}
   end
 
@@ -62,11 +132,16 @@ defmodule DevsnorteAdminBot.Appeals do
   defp parse_id(id) when is_integer(id) and id > 0, do: {:ok, id}
   defp parse_id(_), do: :error
 
-  def request(jids, id, reason) when is_binary(reason) and byte_size(reason) <= 4000 do
+  def request(jids, id, reason, context \\ nil)
+
+  def request(jids, id, reason, context) when is_binary(reason) and byte_size(reason) <= 4000 do
     reason = String.trim(reason)
+    context = if context != "", do: context
 
     with {:ok, id} <- parse_id(id),
-         true <- String.valid?(reason) and String.length(reason) in 1..1000 do
+         true <- is_nil(context) or ReviewFeedback.valid_context?(context),
+         true <- String.valid?(reason) and String.length(reason) in 1..1000,
+         false <- AIInput.unsafe_controls?(reason) do
       transact(fn ->
         now = DateTime.utc_now(:second)
 
@@ -75,7 +150,12 @@ defmodule DevsnorteAdminBot.Appeals do
             where: i.id == ^id and is_nil(i.voided_at) and is_nil(i.appealed_at)
 
         if Repo.exists?(query) do
-          Repo.insert!(%Appeal{infringement_id: id, request: reason, inserted_at: now})
+          Repo.insert!(%Appeal{
+            infringement_id: id,
+            request: reason,
+            context: context,
+            inserted_at: now
+          })
 
           Repo.update_all(from(i in Infringement, where: i.id == ^id),
             set: [appealed_at: now, updated_at: now]
@@ -91,7 +171,7 @@ defmodule DevsnorteAdminBot.Appeals do
     end
   end
 
-  def request(_, _, _), do: {:error, :invalid}
+  def request(_, _, _, _), do: {:error, :invalid}
 
   def pending do
     from i in Infringement,
@@ -104,7 +184,7 @@ defmodule DevsnorteAdminBot.Appeals do
     Repo.all(
       from [i, a] in pending(),
         order_by: a.inserted_at,
-        select_merge: %{appeal: a.request},
+        select_merge: %{appeal: a.request, appeal_context: a.context},
         preload: [:member, message: :media]
     )
   end

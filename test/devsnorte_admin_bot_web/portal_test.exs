@@ -65,7 +65,7 @@ defmodule DevsnorteAdminBotWeb.PortalTest do
     signed = login(conn, owner)
     html = get(signed, "/infracoes") |> html_response(200)
     refute html =~ "minha ocorrência"
-    assert html =~ "Compartilhamento de conteúdo"
+    assert html =~ "compartilhamento de material sem autorização"
     refute html =~ "outra ocorrência"
     refute html =~ "dev@localhost"
     post(signed, "/infracoes/#{other.id}/revisao", %{appeal: "teste"})
@@ -316,12 +316,15 @@ defmodule DevsnorteAdminBotWeb.PortalTest do
       signed = login(conn, owner)
       post(signed, path, %{appeal: "  "})
       assert Moderation.review_count() == 0
-      post(signed, path, %{appeal: "Tenho autorização"})
+      assert get(signed, "/infracoes").resp_body =~ ~s(name="appeal_context")
+      post(signed, path, %{appeal: "Tenho autorização", appeal_context: "technical"})
       post(signed, path, %{appeal: "duplicado"})
       assert Moderation.review_count() == 1
       assert get(signed, "/infracoes").resp_body =~ "Em revisão"
+      assert get(signed, "/infracoes").resp_body =~ "Discussão técnica"
       {:ok, view, html} = live(build_conn(), "/review")
       assert html =~ "Tenho autorização"
+      assert html =~ "Discussão técnica"
       assert html =~ msg.text
 
       view

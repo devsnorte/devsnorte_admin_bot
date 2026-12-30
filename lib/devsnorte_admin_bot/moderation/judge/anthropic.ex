@@ -21,19 +21,23 @@ defmodule DevsnorteAdminBot.Moderation.Judge.Anthropic do
        %Req.Response{
          status: 200,
          body: %{"stop_reason" => "end_turn", "content" => content} = response
-       }} ->
+       }}
+      when is_list(content) ->
         DevsnorteAdminBot.Operations.track(:anthropic, response)
 
-        case Enum.find(content, &(&1["type"] == "text")) do
-          %{"text" => json} -> {:ok, json}
-          nil -> {:error, :no_text_block}
+        case Enum.reject(
+               content,
+               &match?(%{"type" => t} when t in ["thinking", "redacted_thinking"], &1)
+             ) do
+          [%{"type" => "text", "text" => json}] -> {:ok, json}
+          _ -> {:error, {:invalid_verdict, :unexpected_output}}
         end
 
-      {:ok, %Req.Response{status: 200, body: %{"stop_reason" => reason}}} ->
-        {:error, {:stop_reason, reason}}
+      {:ok, %Req.Response{status: 200}} ->
+        {:error, {:invalid_verdict, :incomplete}}
 
-      {:ok, %Req.Response{status: status, body: body}} ->
-        {:error, {:http, status, body}}
+      {:ok, %Req.Response{status: status}} ->
+        {:error, {:http, status, :redacted}}
 
       {:error, exception} ->
         {:error, exception}
@@ -56,6 +60,7 @@ defmodule DevsnorteAdminBot.Moderation.Judge.Anthropic do
     [
       base_url: settings[:base_url],
       headers: [{"x-api-key", settings[:api_key]}, {"anthropic-version", "2026-10-21"}],
+      redirect: false,
       retry: :transient,
       receive_timeout: 60_000
     ]

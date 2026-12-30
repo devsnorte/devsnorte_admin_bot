@@ -75,6 +75,93 @@ defmodule DevsnorteAdminBot.Moderation.ReviewFeedbackTest do
            )
   end
 
+  test "the context missed by the judge matters only after an admin accepts the appeal", %{
+    current: current
+  } do
+    owner = member()
+    verdict = %{@verdict | "reason_pt" => "Ataque pessoal direto."}
+    prior = message(owner, %{status: :violation, verdict: verdict})
+    strike = infringement(owner, %{message_id: prior.id, category: :conduct})
+
+    for invalid <- ["arbitrary", ["humor"], %{"tag" => "quote"}] do
+      assert {:error, :invalid} =
+               Moderation.request_review([owner.jid], strike.id, "pedido", invalid)
+    end
+
+    assert {:error, :invalid} =
+             Moderation.request_review([owner.jid], strike.id, "mensagem\u202Eoculta")
+
+    assert :ok = Moderation.request_review([owner.jid], strike.id, "Uma citação.", "humor")
+    assert is_nil(ReviewFeedback.reason(current, @verdict))
+    assert :ok = Moderation.decide_appeal(strike.id, "void", "admin")
+
+    assert is_nil(
+             ReviewFeedback.reason(current, %{@verdict | "reason_pt" => "Citação ofensiva."})
+           )
+
+    assert is_nil(ReviewFeedback.reason(%{current | group_jid: "other@g.us"}, @verdict))
+    assert is_nil(ReviewFeedback.reason(%{current | kind: :sticker}, @verdict))
+
+    assert is_nil(
+             ReviewFeedback.reason(
+               %{current | sent_at: DateTime.add(current.sent_at, 8, :day)},
+               @verdict
+             )
+           )
+
+    assert {:ok, :review} = Moderation.apply_verdict(current, nil, @verdict, "bot")
+
+    assert Repo.reload!(current).verdict ==
+             Map.put(@verdict, "review_reason", "similar_correction")
+
+    assert Repo.all(Action) == []
+  end
+
+  test "an upheld appeal cannot influence another case", %{current: current} do
+    owner = member()
+    prior = message(owner, %{status: :violation, verdict: @verdict})
+    strike = infringement(owner, %{message_id: prior.id, category: :conduct})
+    assert :ok = Moderation.request_review([owner.jid], strike.id, "pedido", "humor")
+    assert :ok = Moderation.decide_appeal(strike.id, "uphold", "admin")
+    assert is_nil(ReviewFeedback.reason(current, @verdict))
+  end
+
+  test "mentioning a lottery or a bet is insufficient evidence of promotion", %{current: current} do
+    for reason <- [
+          "A mensagem faz referência direta a aposta, sem contexto adicional.",
+          "Comenta o resultado de uma loteria.",
+          "Divulga notícia sobre um cassino.",
+          "Não promove um cassino."
+        ] do
+      verdict = %{@verdict | "category" => "bet", "reason_pt" => reason}
+      assert ReviewFeedback.reason(current, verdict) == "bet_without_promotion"
+    end
+
+    verdict = %{@verdict | "category" => "bet", "reason_pt" => "Menciona uma bet."}
+    assert {:ok, :review} = Moderation.apply_verdict(current, nil, verdict, "bot")
+    assert Repo.all(Infringement) == []
+    assert Repo.all(Action) == []
+  end
+
+  test "a reaction with no words needs a human to check the target" do
+    reaction = message(member(), %{text: "🤡"})
+    verdict = %{@verdict | "reason_pt" => "Emoji ofensivo dirigido a alguém."}
+    assert {:ok, :review} = Moderation.apply_verdict(reaction, nil, verdict, "bot")
+    assert Repo.reload!(reaction).verdict["review_reason"] == "unclear_target"
+    assert Repo.all(Infringement) == []
+    assert Repo.all(Action) == []
+  end
+
+  test "one word and a mention need context for insults, without exempting threats" do
+    reply = message(member(), %{text: "@1234567890 ridículo!"})
+    insult = %{@verdict | "reason_pt" => "Insulto ao participante mencionado."}
+    assert ReviewFeedback.reason(reply, insult) == "unclear_target"
+    assert is_nil(ReviewFeedback.reason(%{reply | text: "Você é ridículo!"}, insult))
+
+    threat = %{@verdict | "reason_pt" => "Ameaça direta de agressão."}
+    assert is_nil(ReviewFeedback.reason(%{reply | text: "@1234567890 morra!"}, threat))
+  end
+
   test "unrelated, old and later decisions cannot affect the outcome", %{
     current: current,
     now: now

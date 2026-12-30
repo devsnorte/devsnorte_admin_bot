@@ -3,15 +3,16 @@ defmodule DevsnorteAdminBot.Portal do
   import Ecto.Query
   alias DevsnorteAdminBot.Repo
 
-  @jid ~r/\A[0-9]+@(lid|s\.whatsapp\.net)\z/
+  @jid ~r/\A[0-9]{1,20}@(lid|s\.whatsapp\.net)\z/
+  @fields ~w(kind code_hash jid alternate intent)
 
   def register(%{"code_hash" => hash, "jid" => jid} = attrs)
       when is_binary(hash) and is_binary(jid) do
     alt = attrs["alternate"]
     now = System.system_time(:second)
 
-    if hash =~ ~r/\A[0-9a-f]{64}\z/ and jid =~ @jid and
-         (is_nil(alt) or (is_binary(alt) and alt =~ @jid)) do
+    if Map.drop(attrs, @fields) == %{} and attrs["intent"] in [nil, "explain"] and
+         hash =~ ~r/\A[0-9a-f]{64}\z/ and jid =~ @jid and valid_pair?(jid, alt) do
       ids = Enum.reject([jid, alt], &is_nil/1)
 
       Repo.transaction(
@@ -23,13 +24,12 @@ defmodule DevsnorteAdminBot.Portal do
                   (is_nil(g.session_hash) and (g.jid in ^ids or g.alternate in ^ids))
           )
 
-          Repo.insert_all(
-            "portal_grants",
-            [%{code_hash: hash, jid: jid, alternate: alt, expires_at: now + 300}],
-            on_conflict: :nothing
-          )
+          grant = %{code_hash: hash, jid: jid, alternate: alt, expires_at: now + 300}
 
-          :registered
+          case Repo.insert_all("portal_grants", [grant], on_conflict: :nothing) do
+            {1, _} -> ids
+            {0, _} -> Repo.rollback(:duplicate_grant)
+          end
         end,
         mode: :immediate
       )
@@ -39,6 +39,13 @@ defmodule DevsnorteAdminBot.Portal do
   end
 
   def register(_), do: :error
+
+  defp valid_pair?(_, nil), do: true
+
+  defp valid_pair?(jid, alt) do
+    is_binary(alt) and alt =~ @jid and
+      String.ends_with?(jid, "@lid") != String.ends_with?(alt, "@lid")
+  end
 
   def redeem(code) when is_binary(code) and byte_size(code) <= 64 do
     hash = digest(code |> String.trim() |> String.upcase())

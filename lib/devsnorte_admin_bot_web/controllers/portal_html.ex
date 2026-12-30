@@ -1,7 +1,8 @@
 defmodule DevsnorteAdminBotWeb.PortalHTML do
   use DevsnorteAdminBotWeb, :html
   import DevsnorteAdminBotWeb.Components
-  alias DevsnorteAdminBot.Moderation.Policy
+  alias DevsnorteAdminBot.Appeals
+  alias DevsnorteAdminBot.Moderation.{Policy, ReviewFeedback}
 
   attr :signed_in, :boolean, required: true
   attr :page, :string, default: "infracoes"
@@ -41,14 +42,24 @@ defmodule DevsnorteAdminBotWeb.PortalHTML do
             <h2>{category_label(item.category)}</h2>
             <span class="badge">{status(item)}</span>
           </header>
-          <time datetime={DateTime.to_iso8601(item.inserted_at)}>{format_time(item.inserted_at)} UTC</time>
+          <time datetime={DateTime.to_iso8601(item.inserted_at)}>{Appeals.recorded_at(item.inserted_at)}</time>
           <p>{item.public_reason}</p>
+          <p :if={item.appeal_context}><strong>Contexto</strong> · {ReviewFeedback.context_label(item.appeal_context)}</p>
           <p :if={item.appeal} class="evidence"><strong>Seu pedido</strong><br />{item.appeal}</p>
           <p :if={item.response && !item.voided_at}>{item.response}</p>
+          <p :if={item.voided_at}>Desculpa pelo engano. Essa infração não conta mais para o limite.</p>
           <details :if={!item.requested && !item.voided_at}>
             <summary>Solicitar revisão</summary>
             <.form for={%{}} action={~p"/infracoes/#{item.id}/revisao"}>
-              <label for={"appeal-#{item.id}"}>O que os admins devem levar em conta?</label>
+              <div :if={item.category in [:conduct, :bet, :piracy, :political]}>
+                <label for={"context-#{item.id}"}>Qual era o contexto? (opcional)</label>
+                <select id={"context-#{item.id}"} name="appeal_context">
+                  <option value="">Prefiro explicar com minhas palavras</option>
+                  {Phoenix.HTML.Form.options_for_select(ReviewFeedback.context_options(), nil)}
+                </select>
+                <p class="muted">Se os admins anularem a infração, essa opção pode ajudar a identificar casos parecidos para revisão.</p>
+              </div>
+              <label for={"appeal-#{item.id}"}>O que o bot pode ter entendido errado? Conte aos admins o que estava acontecendo na conversa.</label>
               <textarea id={"appeal-#{item.id}"} name="appeal" rows="4" maxlength="1000" required></textarea>
               <button class="btn">Enviar pedido</button>
             </.form>
@@ -215,14 +226,21 @@ defmodule DevsnorteAdminBotWeb.PortalHTML do
         <p>
           Para apagar uma mensagem automaticamente por decisão da IA, o bot exige confiança
           acima de {Policy.deletion_threshold()}% e evidência na própria mensagem.
-          Se a suspeita depender do histórico ou a confiança for menor ou igual a esse limite,
-          a moderação recebe o caso para revisão. As regras por tipo de arquivo são separadas.
+          Em textos sem imagem, a triagem da mensagem isolada também precisa apontar a mesma regra.
+          Se faltar algum desses sinais, os admins revisam o caso. As regras por tipo de arquivo são separadas.
+        </p>
+        <p>
+          Um exemplo de comando para uma IA pode parecer uma tentativa de interferir na análise.
+          Quando o bot identifica esse tipo de texto, ou quando o texto passa de 16 KiB, ele
+          encaminha a mensagem aos admins sem aplicar punição automática. O texto fica fora
+          do histórico enviado à IA e vale zero ponto no ranking por assunto.
         </p>
         <p>
           O bot compara localmente as justificativas da IA com as de casos que os admins
           descartaram ou anularam no mesmo grupo. Para isso, considera mensagens dos últimos
-          sete dias. Uma semelhança pode levar o caso à revisão. O texto do seu pedido de
-          revisão fica fora dessa comparação.
+          sete dias. Se os admins anularem a infração, a opção de contexto que você escolheu
+          também pode levar casos parecidos à revisão. O texto do seu pedido fica fora dessa
+          comparação e não é enviado à IA.
         </p>
         <p>
           O bot pode registrar infrações, apagar mensagens do grupo e enviar avisos no privado.
@@ -247,7 +265,7 @@ defmodule DevsnorteAdminBotWeb.PortalHTML do
           <div><dt>Mídias sem infração</dt><dd>{@periods.media_hours} horas</dd></div>
           <div><dt>Textos e avaliações sem infração</dt><dd>{@periods.text_days} dias</dd></div>
           <div><dt>Mensagens, mídias e justificativas de infrações</dt><dd>{@periods.evidence_days} dias</dd></div>
-          <div><dt>Texto do pedido de revisão e da resposta</dt><dd>{@periods.appeal_days} dias</dd></div>
+          <div><dt>Pedido de revisão, contexto selecionado e resposta</dt><dd>{@periods.appeal_days} dias</dd></div>
         </dl>
         <p>
           Casos em análise, pedidos abertos e ações pendentes ou com falha ficam protegidos até a resolução.
@@ -263,7 +281,9 @@ defmodule DevsnorteAdminBotWeb.PortalHTML do
       <section>
         <h2>Como pedir ajuda ou revisão</h2>
         <p>
-          Para contestar uma infração, envie <strong>/infracoes</strong> no privado do bot.
+          No privado, pergunte ao bot “Por que levei uma infração?” para saber o motivo da última.
+          O bot reconhece a pergunta sem enviar o texto da conversa privada ao painel ou à IA.
+          Para consultar o histórico, envie <strong>/infracoes</strong>.
           Use o código em <.link href={~p"/infracoes"}>Minhas infrações</.link> e escolha
           <strong>Solicitar revisão</strong>. A equipe de moderação analisa o pedido.
         </p>

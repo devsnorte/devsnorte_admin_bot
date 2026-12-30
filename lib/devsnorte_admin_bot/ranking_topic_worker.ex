@@ -3,7 +3,7 @@ defmodule DevsnorteAdminBot.RankingTopicWorker do
   use Oban.Worker, queue: :ranking_topics, max_attempts: 4
 
   import Ecto.Query
-  alias DevsnorteAdminBot.Moderation.{Message, Policy}
+  alias DevsnorteAdminBot.Moderation.{AIInput, Message, Policy}
   alias DevsnorteAdminBot.{Rankings, Repo}
 
   @questions [
@@ -94,17 +94,28 @@ defmodule DevsnorteAdminBot.RankingTopicWorker do
   end
 
   defp classify(group, query, message) do
+    if AIInput.review_reason(message.text) do
+      save_topic(query, message, :unclear)
+    else
+      classify_text(group, query, message)
+    end
+  end
+
+  defp classify_text(group, query, message) do
     start = DateTime.add(message.sent_at, -15, :minute)
 
     context =
       Repo.all(
         from m in eligible_texts(group),
           where: m.sent_at >= ^start and m.sent_at < ^message.sent_at,
+          where: fragment("length(CAST(? AS BLOB))", m.text) <= ^AIInput.max_bytes(),
           order_by: [desc: m.sent_at, desc: m.id],
           limit: 6,
-          select: fragment("substr(?, 1, 400)", m.text)
+          select: m.text
       )
+      |> Enum.reject(&AIInput.review_reason/1)
       |> Enum.reverse()
+      |> Enum.map(&String.slice(&1, 0, 400))
 
     text = String.slice(message.text, 0, 2400)
     state = %{message: %{text: text}, recent_messages: context}
@@ -115,15 +126,18 @@ defmodule DevsnorteAdminBot.RankingTopicWorker do
            Jev.HTTP.post(DevsnorteAdminBot.Privacy.Redactor.clean(state), @questions,
              max_retries: 0
            ) do
-      topic = topic(reply, text == message.text)
-      checked = where(query, [m], m.sent_at == ^message.sent_at)
-
-      if match?({1, _}, Repo.update_all(checked, set: [ranking_topic: topic])) do
-        Phoenix.PubSub.broadcast(DevsnorteAdminBot.PubSub, "moderation", {:moderation, :changed})
-      end
-
-      :ok
+      save_topic(query, message, topic(reply, text == message.text))
     end
+  end
+
+  defp save_topic(query, message, topic) do
+    checked = where(query, [m], m.sent_at == ^message.sent_at)
+
+    if match?({1, _}, Repo.update_all(checked, set: [ranking_topic: topic])) do
+      Phoenix.PubSub.broadcast(DevsnorteAdminBot.PubSub, "moderation", {:moderation, :changed})
+    end
+
+    :ok
   end
 
   defp topic(%{topic: :off_topic, probabilities: %{topic: %{off_topic: p}}}, true)

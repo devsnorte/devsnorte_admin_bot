@@ -94,9 +94,19 @@ func (f *forwarder) send(ctx context.Context, id string, body []byte) {
 }
 
 func (f *forwarder) post(ctx context.Context, body []byte) (int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, f.url, bytes.NewReader(body))
+	resp, err := f.request(ctx, body)
 	if err != nil {
 		return 0, err
+	}
+	defer resp.Body.Close()
+	io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode, nil
+}
+
+func (f *forwarder) request(ctx context.Context, body []byte) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, f.url, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
 	}
 	ts := time.Now().Unix()
 	req.Header.Set("content-type", "application/json")
@@ -106,9 +116,7 @@ func (f *forwarder) post(ctx context.Context, body []byte) (int, error) {
 	req.Header.Set(headerSignature, sign(f.secret, ts, signedBody(req.URL.Path, nonce, "", body)))
 	resp, err := f.http.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("transport: %w", err)
+		return nil, fmt.Errorf("transport: %w", err)
 	}
-	defer resp.Body.Close()
-	io.Copy(io.Discard, resp.Body)
-	return resp.StatusCode, nil
+	return resp, nil
 }

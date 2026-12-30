@@ -34,6 +34,9 @@ defmodule DevsnorteAdminBot.Moderation.ScreenTest do
   test "a missing noul key is maximally suspicious instead of raising" do
     reply = %{category: :ok, bet: 0.0, piracy: 0.0, political: 0.0}
     assert Screen.flagged?(reply, 0.2)
+    refute Screen.supports?(reply, "conduct")
+    assert Screen.supports?(Map.put(reply, :conduct, 0.9), "conduct")
+    assert Screen.supports?(%{reply | category: :conduct}, "conduct")
   end
 
   test "Jev 500 returns an error" do

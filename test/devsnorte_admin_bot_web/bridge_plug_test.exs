@@ -1,7 +1,8 @@
 defmodule DevsnorteAdminBotWeb.BridgePlugTest do
   use DevsnorteAdminBotWeb.ConnCase, async: false
 
-  alias DevsnorteAdminBot.Moderation
+  import DevsnorteAdminBot.ModerationFixtures
+  alias DevsnorteAdminBot.{Appeals, Moderation, Portal}
   alias DevsnorteAdminBot.Moderation.{Member, Message, ModerateWorker}
   alias DevsnorteAdminBot.{Repo, Signature}
 
@@ -42,6 +43,104 @@ defmodule DevsnorteAdminBotWeb.BridgePlugTest do
     assert Repo.aggregate(Message, :count) == 1
     assert Repo.aggregate(Member, :count) == 1
     assert_enqueued(worker: ModerateWorker)
+  end
+
+  test "a signed question returns only the sender's latest public explanation and a usable grant",
+       %{conn: conn} do
+    owner = member()
+    infringement(owner, %{category: :audio})
+
+    infringement(owner, %{
+      category: :conduct,
+      reason: "Insulto a Fulano, contato particular",
+      created_by: "admin@example.org"
+    })
+
+    infringement(member(%{phone: owner.phone}), %{category: :bet})
+    code = "ABCD2345EFGH6789"
+
+    attrs = %{
+      kind: "portal_code",
+      jid: "123@s.whatsapp.net",
+      alternate: owner.jid,
+      code_hash: Base.encode16(:crypto.hash(:sha256, code), case: :lower)
+    }
+
+    assert deliver(conn, Jason.encode!(attrs)).resp_body == ""
+    body = Jason.encode!(Map.put(attrs, :intent, "explain"))
+    assert deliver(conn, body, sig: "wrong").status == 401
+
+    assert deliver(conn, Jason.encode!(Map.merge(attrs, %{intent: "explain", jid: "123@g.us"}))).status ==
+             422
+
+    reply = deliver(conn, body)
+    assert get_resp_header(reply, "cache-control") == ["private, no-store"]
+    assert %{"explanation" => text} = json_response(reply, 200)
+    assert text =~ "ofensa a outra pessoa"
+    assert text =~ "Posso ter entendido errado"
+    assert text =~ "Solicitar revisão"
+
+    for private <- ["Fulano", "admin@example.org", "apostas", "áudio", owner.jid, code],
+        do: refute(text =~ private)
+
+    assert {:ok, token} = Portal.redeem(code)
+    assert owner.jid in Portal.identities(token)
+    [item | _] = Moderation.member_history([owner.jid])
+    refute Map.has_key?(item, :reason)
+    assert text =~ item.public_reason
+    assert Repo.aggregate(Message, :count) == 0
+    refute_enqueued(worker: ModerateWorker)
+  end
+
+  test "private replies acknowledge missing, expired, pending, upheld and voided cases" do
+    owner = member()
+    ids = [owner.jid]
+    assert Appeals.explanation(ids) =~ "Não encontrei infrações"
+    item = infringement(owner, %{category: :voice_note, inserted_at: ~U[2025-01-01 01:30:00Z]})
+    text = Appeals.explanation(ids)
+    assert text =~ "31/12/2024 às 22:30 (Belém)"
+    assert text =~ "mensagens de voz"
+    assert text =~ "já expirou"
+    assert :ok = Moderation.request_review(ids, item.id, "relato particular")
+    text = Appeals.explanation(ids)
+    assert text =~ "já está com os admins"
+    refute text =~ "Solicitar revisão"
+    refute text =~ "relato particular"
+    assert :ok = Moderation.decide_appeal(item.id, "uphold", "admin")
+    assert Appeals.explanation(ids) =~ "mantiveram a infração"
+    assert :ok = Moderation.void_infringement(item.id, "admin")
+    text = Appeals.explanation(ids)
+    assert text =~ "Desculpa pelo engano"
+    assert text =~ "já anularam"
+    refute text =~ "mantiveram"
+    refute text =~ "Solicitar revisão"
+  end
+
+  test "malformed portal requests cannot select accounts, carry text or replace a grant", %{
+    conn: conn
+  } do
+    code = "ABCD2345EFGH6789"
+
+    attrs = %{
+      kind: "portal_code",
+      jid: "123@lid",
+      code_hash: Base.encode16(:crypto.hash(:sha256, code), case: :lower)
+    }
+
+    assert deliver(conn, Jason.encode!(attrs)).status == 200
+
+    for invalid <- [
+          %{intent: "other"},
+          %{intent: "explain", text: "texto privado"},
+          %{intent: "explain", member_id: 42},
+          %{intent: "explain", alternate: "456@lid"},
+          %{intent: "explain", jid: "456@lid"}
+        ] do
+      assert deliver(conn, Jason.encode!(Map.merge(attrs, invalid))).status == 422
+    end
+
+    assert {:ok, token} = Portal.redeem(code)
+    assert Portal.identities(token) == ["123@lid"]
   end
 
   test "redelivery is a 200 and does not enqueue twice", %{conn: conn} do

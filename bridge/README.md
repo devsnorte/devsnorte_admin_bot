@@ -11,7 +11,7 @@ Transport-only sidecar between a WhatsApp group and the Phoenix moderation app. 
 | `PHOENIX_URL` | serve | | Base URL of Phoenix, e.g. `https://app:4443` |
 | `BRIDGE_INGEST_KEY`, `BRIDGE_COMMAND_KEY` | serve | | Distinct HMAC keys, at least 32 bytes each |
 | `BRIDGE_CA`, `BRIDGE_CERT`, `BRIDGE_KEY` | serve | | Base64 PEM from deploy/bridge-credentials.sh |
-| `PORTAL_URL` | no | disabled | Public HTTPS URL including `/infracoes`. Enables the private `/infracoes` command and one-time code reply. |
+| `PORTAL_URL` | no | disabled | Public HTTPS URL including `/infracoes`. Enables the private `/infracoes` command, Portuguese questions about infractions and one-time code replies. |
 | `RANKING_URL` | no | disabled | Public HTTPS URL of the member ranking. Enables the private `/ranking` command and one-time code reply. |
 | `WATCH_GROUPS` | serve | | Comma-separated group JIDs (`120363...@g.us`) |
 | `FFMPEG_PATH` | serve | `ffmpeg` | ffmpeg used to slice animated GIFs and WhatsApp GIFs (mp4) into up to 3 JPEG frames; without it those are forwarded without media. Animated WebP stickers do not need ffmpeg: they are decoded and composited in pure Go (`webpanim.go`; canvas ≤4096x4096, ≤300 frames) |
@@ -29,6 +29,10 @@ Transport-only sidecar between a WhatsApp group and the Phoenix moderation app. 
 Signature: `hex(HMAC-SHA256(secret, "<unix_ts_seconds>.v2\nPOST\n<path>\n<nonce>\n<idempotency_key>\n<raw_body>"))`, lowercase, in headers `x-bridge-timestamp` and `x-bridge-signature`. Use X-Bridge-Nonce and, for commands only, Idempotency-Key. Receivers reject timestamps outside +-300s.
 
 **Bridge -> Phoenix** `POST {PHOENIX_URL}/bridge/messages`:
+
+Private questions use the signed `portal_code` payload with `intent: "explain"`, the sender's JID, an optional alternate JID and the code hash. Phoenix returns a JSON `explanation` for that account. The bridge matches the question locally and sends the code separately. Ordinary portal commands keep the empty response. Private text and quotes stay out of the group delivery queue.
+
+Portal links require HTTPS and a hostname, without embedded credentials. The bridge ignores forwards, edits, unsafe control characters and requests larger than 1,024 bytes. Both commands and private questions share a 30-second cooldown across the account's known phone and LID identifiers.
 
 ```json
 {"id":"3EB0A1...","group_jid":"120363...@g.us","sender_jid":"123456@lid",

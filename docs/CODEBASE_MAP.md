@@ -92,7 +92,7 @@ Return values are `:new`, `:duplicate`, `:edited` or `:edit_ignored`.
 **`apply_verdict/4`** runs in one transaction:
 
 1. Strike count.
-2. `decide/4` applies `Policy` and calls `ReviewFeedback` before automatic penalties. An unknown admin status, an inconclusive explanation or a matching human correction can require review. The local check compares Portuguese keyword groups in AI rationales for earlier messages of the same group, category and kind within seven days. It requires one matching contextual correction or three corrected insult cases. It excludes appeal text. Human confirmation bypasses the check.
+2. `decide/4` applies `Policy` and calls `ReviewFeedback` before automatic penalties. An unknown admin status, an inconclusive explanation, a betting flag without evidence of promotion, a wordless reaction flagged for conduct, an alleged one-word insult or a matching human correction can require review. The local check compares Portuguese keyword groups in AI rationales for earlier messages of the same group, category and kind within seven days. It requires one matching contextual correction or three corrected insult cases. Only an accepted appeal contributes its optional context label. Free text stays out of the comparison. Human confirmation bypasses the check.
 3. A compare-and-set message update (`guarded_update`, which requires pending status and the same revision).
 4. The infringement row.
 5. Action rows and their `ActionWorker` jobs.
@@ -129,7 +129,7 @@ A stale compare-and-set rolls all of it back and returns `{:ok, :stale}`.
 
 1. `violation == false` gives `:none`.
 2. Category `none` on a suspected violation gives `:review`.
-3. Human confirmation proceeds to the penalty rules with the original confidence intact.
+3. Only the authenticated review transaction passes `:confirmed` to `Policy.decide/3`. A `confirmed_by` field cannot authorize a penalty. If the message has no category, the reviewer must select one of the five content rules to confirm.
 4. Otherwise, `sales`, `group_status`, context-dependent cases and scores of 85% or lower give `:review`. Automatic penalties require `standalone_violation: true` and an integer confidence of 86–100.
 5. With automatic removals paused, the penalty is `:strike`. When enabled, `bet` gives `:ban` and reaching the strike limit gives `:strike_and_ban`. Otherwise the penalty is `:strike`.
 
@@ -142,7 +142,7 @@ A stale compare-and-set rolls all of it back and returns `{:ok, :stale}`.
 - the category is not `:ok`, or
 - any noul is at or above `screen_threshold` (0.2).
 
-A missing noul counts as 1.0. Jev reads text only.
+A missing noul triggers a second look. For automatic penalties on screened texts, `Screen.supports?/2` requires Jev to choose the same category as Judge or give that rule a valid score at or above the threshold. A missing score cannot supply that evidence. Jev reads text only.
 
 ### Judge (`moderation/judge.ex` + `judge/openai.ex`, `judge/anthropic.ex`)
 
@@ -152,7 +152,7 @@ The judge is provider-agnostic. Each provider implements `complete(system, user,
   - IPTV counts as `piracy`, not `sales`.
   - The optional `<contexto>` block contains up to 50 earlier excerpts from this group since midnight in Belém, each limited to 400 characters, with speaker labels and relative times. The query preserves the latest 40 and ranks older turns by shared terms, author and recency.
   - The message goes inside `<mensagem>` tags, with `<` and `>` escaped to `‹` and `›`.
-- **Verdict:** `{violation, standalone_violation, category, confidence, reason_pt}`, checked by `validate/1`. Confidence is an integer percentage estimated by the model.
+- **Verdict:** Exactly `{violation, standalone_violation, category, confidence, reason_pt}` in at most 4 KiB of JSON. The decoder rejects duplicate and unexpected keys. Validation checks consistent flags, allowed categories, an integer confidence of 0–100 and a short single-line rationale. It redacts contacts before storage. Invalid verdicts go to review without storing model output.
 - **OpenAI adapter:**
   - `/v1/responses` with strict `json_schema`, `reasoning.effort: low` and `max_output_tokens: 2048`.
   - Images are `input_image` parts with `detail: low`.
@@ -167,6 +167,7 @@ The judge is provider-agnostic. Each provider implements `complete(system, user,
   - It does nothing unless the message is `:pending`.
   - Admin senders are marked `:skipped`.
   - In the configured Devs Norte group, voice notes, audio attachments and sound stickers incur a strike. Group Status posts and PDFs without captions go to review. Unknown admin status sends potential penalties to review.
+  - Before classification, `AIInput` routes suspected instructions, unsafe control characters and texts or captions over 16 KiB to human review. Both moderation and ranking filter earlier texts before taking excerpts. Flagged texts eligible for topic scoring get `:unclear` locally.
   - Remaining content takes these paths:
     - **No media:** blank text is skipped. Otherwise Screen runs, and if it flags the message, Judge runs.
     - **Has media:** Judge runs on the text plus the images. Jev is skipped and `screen` stays nil.

@@ -141,6 +141,7 @@ defmodule DevsnorteAdminBot.Privacy.RetentionTest do
       Repo.insert!(%Appeal{
         infringement_id: i.id,
         request: "cópia",
+        context: "quote",
         response: "resposta",
         inserted_at: old,
         decided_at: old,
@@ -150,7 +151,7 @@ defmodule DevsnorteAdminBot.Privacy.RetentionTest do
     assert counts(now) == [0, 0, 0, 0, 1]
     assert :ok = run_cleanup()
 
-    assert %{request: nil, response: nil, decision: "uphold", decided_at: ^old} =
+    assert %{request: nil, context: nil, response: nil, decision: "uphold", decided_at: ^old} =
              Repo.reload!(appeal)
 
     assert Repo.reload!(i).appeal == nil

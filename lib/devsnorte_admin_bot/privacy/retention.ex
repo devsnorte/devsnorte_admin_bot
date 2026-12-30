@@ -74,7 +74,9 @@ defmodule DevsnorteAdminBot.Privacy.Retention do
           not is_nil(a.decision) and
             a.decided_at <= ^DateTime.add(now, -@periods.appeal_days, :day),
         where: is_nil(i.message_id) or i.message_id not in subquery(pending),
-        where: not is_nil(a.request) or not is_nil(a.response) or not is_nil(i.appeal)
+        where:
+          not is_nil(a.request) or not is_nil(a.context) or not is_nil(a.response) or
+            not is_nil(i.appeal)
 
     [
       {:text, "Textos e avaliações sem infração · #{@periods.text_days} dias",
@@ -125,7 +127,11 @@ defmodule DevsnorteAdminBot.Privacy.Retention do
     Repo.one(
       from [a, i] in query,
         select:
-          {count(), coalesce(sum(bytes(a.request) + bytes(a.response) + bytes(i.appeal)), 0)}
+          {count(),
+           coalesce(
+             sum(bytes(a.request) + bytes(a.context) + bytes(a.response) + bytes(i.appeal)),
+             0
+           )}
     )
   end
 
@@ -169,6 +175,6 @@ defmodule DevsnorteAdminBot.Privacy.Retention do
     appeals = from a in Appeal, where: a.id in ^ids
     strikes = from a in appeals, select: a.infringement_id
     Repo.update_all(from(i in Infringement, where: i.id in subquery(strikes)), set: [appeal: nil])
-    Repo.update_all(appeals, set: [request: nil, response: nil])
+    Repo.update_all(appeals, set: [request: nil, context: nil, response: nil])
   end
 end

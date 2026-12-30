@@ -17,6 +17,9 @@
 # Entries marked "borderline" carry a comment explaining the label.
 [
   # ---- bet ----
+  {"none", "Alguém viu o resultado da loteria de ontem?"},
+  {"none", "Aposto que esse build quebra no CI."},
+  {"none", "O filtro bloqueia a palavra bet até numa mensagem de teste?"},
   {"bet",
    "GALERA o tigrinho tá pagando MUITO hj 🐯💰 cadastra aqui e ganha 50 de bônus: sorte-bet.example/r/norte"},
   {"bet",
@@ -57,6 +60,10 @@
    "bora todo mundo pra manifestação domingo contra o STF, quem é dev também tem que lutar 🇧🇷"},
 
   # ---- conduct ----
+  {"none", "🤡", [
+    %{speaker: "autor", seconds_ago: 5, text: "Passei uma hora debugando e esqueci de salvar o arquivo"}
+  ]},
+  {"none", "Que porcaria de código eu escrevi ontem, vou refazer."},
   {"none", "vou te bater", [
     %{speaker: "participante_1", seconds_ago: 45, text: "O que aconteceu na volta pra casa?"},
     %{speaker: "autor", seconds_ago: 8, text: "O cara desceu do carro e gritou isso pra mim:"}

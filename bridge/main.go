@@ -384,9 +384,14 @@ func (b *bridge) handleEvent(evt any) {
 }
 
 func (b *bridge) handleMessage(e *events.Message) {
-	if page, ok := b.pages[portalCommand(e)]; ok {
+	command := portalCommand(e)
+	explain := asksAboutInfraction(command, e)
+	if explain {
+		command = "/infracoes"
+	}
+	if page, ok := b.pages[command]; ok {
 		select {
-		case b.portal <- portalRequest{e, page}:
+		case b.portal <- portalRequest{e.Info.Sender.ToNonAD(), e.Info.SenderAlt.ToNonAD(), page, explain}:
 		default:
 			log.Print("portal: queue full")
 		}

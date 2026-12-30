@@ -18,6 +18,7 @@ defmodule DevsnorteAdminBot.Moderation.Infringement do
       ]
 
     field :appeal, :string
+    field :appeal_context, :string, virtual: true
     field :appealed_at, :utc_datetime
     field :upheld_at, :utc_datetime
     field :upheld_by, :string

@@ -127,7 +127,11 @@ defmodule DevsnorteAdminBot.Moderation.ActionWorkerTest do
           "standalone_violation" => true,
           "confidence" => 100,
           "violation" => true,
-          "reason_pt" => "Teste"
+          "reason_pt" =>
+            if(category == "bet",
+              do: "Promove apostas com bônus sem depósito.",
+              else: "Ataque pessoal direto."
+            )
         }
 
         assert {:ok, :strike} = Moderation.apply_verdict(msg, nil, verdict, "bot")

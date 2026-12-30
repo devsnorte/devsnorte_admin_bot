@@ -286,6 +286,23 @@ defmodule DevsnorteAdminBotWeb.DashboardLiveTest do
       refute conn |> open("/review") |> render() =~ "<img"
     end
 
+    test "manual review requires an explicit category from the authenticated reviewer", %{
+      conn: conn
+    } do
+      msg =
+        review_message(member(), %{
+          verdict: %{"category" => "none", "review_reason" => "untrusted_instruction"}
+        })
+
+      view = open(conn, "/review")
+      assert has_element?(view, "#review-#{msg.id}", "Possível instrução para o bot")
+      refute has_element?(view, "#review-#{msg.id} button[phx-click=confirm]")
+      assert Repo.all(Action) == []
+      html = view |> form("#assign-#{msg.id}", %{"category" => "conduct"}) |> render_submit()
+      assert html =~ "Infração confirmada."
+      assert [%{created_by: "dev@localhost", category: :conduct}] = Repo.all(Infringement)
+    end
+
     test "confirm punishes (even with unknown admin) as the admin", %{conn: conn} do
       msg = review_message(member())
       view = open(conn, "/review")

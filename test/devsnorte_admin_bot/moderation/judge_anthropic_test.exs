@@ -39,7 +39,7 @@ defmodule DevsnorteAdminBot.Moderation.JudgeAnthropicTest do
 
   test "a refusal stop_reason is an error" do
     stub(reply([], "refusal"))
-    assert {:error, {:stop_reason, "refusal"}} = Judge.judge("x")
+    assert {:error, {:invalid_verdict, :incomplete}} = Judge.judge("x")
   end
 
   test "HTTP 529 returns immediately without retry" do
@@ -47,7 +47,7 @@ defmodule DevsnorteAdminBot.Moderation.JudgeAnthropicTest do
       conn |> Plug.Conn.put_status(529) |> Req.Test.json(%{"error" => "overloaded"})
     end)
 
-    assert {:error, {:http, 529, _}} = Judge.judge("x")
+    assert {:error, {:http, 529, :redacted}} = Judge.judge("x")
   end
 
   test "a verdict missing a required key is invalid" do
@@ -67,9 +67,11 @@ defmodule DevsnorteAdminBot.Moderation.JudgeAnthropicTest do
     end
   end
 
-  test "no text block is an error" do
-    stub(reply([%{"type" => "thinking", "thinking" => "hmm"}]))
-    assert {:error, :no_text_block} = Judge.judge("x")
+  test "requires one text block" do
+    for blocks <- [[%{"type" => "thinking"}], [text_block(@verdict), text_block(@verdict)]] do
+      stub(reply(blocks))
+      assert {:error, {:invalid_verdict, :unexpected_output}} = Judge.judge("x")
+    end
   end
 
   test "message text cannot close the <mensagem> tag" do

@@ -2,7 +2,7 @@ defmodule DevsnorteAdminBotWeb.ReviewLive do
   use DevsnorteAdminBotWeb, :live_view
 
   alias DevsnorteAdminBot.Moderation
-  alias DevsnorteAdminBot.Moderation.Policy
+  alias DevsnorteAdminBot.Moderation.{Judge, Policy, ReviewFeedback}
 
   @impl true
   def mount(_params, _session, socket),
@@ -15,8 +15,8 @@ defmodule DevsnorteAdminBotWeb.ReviewLive do
   def handle_info({:moderation, :changed}, socket), do: {:noreply, load(socket)}
 
   @impl true
-  def handle_event("confirm", %{"id" => id}, socket) do
-    result = Moderation.confirm_review(id, socket.assigns.admin_email)
+  def handle_event("confirm", %{"id" => id} = params, socket) do
+    result = Moderation.confirm_review(id, socket.assigns.admin_email, params["category"])
     {:noreply, finish(socket, result, "Infração confirmada.")}
   end
 
@@ -48,7 +48,20 @@ defmodule DevsnorteAdminBotWeb.ReviewLive do
   end
 
   defp review_reason("admin_status_unknown"), do: "status de admin desconhecido"
+
+  defp review_reason("screen_mismatch"),
+    do: "A triagem do texto não indicou a mesma infração que a análise da conversa."
+
+  defp review_reason("untrusted_instruction"),
+    do: "Possível instrução para o bot. Avalie a mensagem pelas regras do grupo."
+
+  defp review_reason("oversized_input"), do: "Texto acima do limite de análise automática."
+  defp review_reason("invalid_verdict"), do: "Não foi possível validar a resposta da IA."
   defp review_reason("unclear_reason"), do: "Justificativa inconclusiva"
+  defp review_reason("unclear_target"), do: "Reação curta. Confira a quem ela se dirige."
+
+  defp review_reason("bet_without_promotion"),
+    do: "Confira se houve divulgação de apostas ou só uma menção."
 
   defp review_reason("repeated_insult_corrections"),
     do: "Três ou mais casos de insulto descartados ou anulados"
@@ -78,6 +91,9 @@ defmodule DevsnorteAdminBotWeb.ReviewLive do
             <time datetime={DateTime.to_iso8601(item.appealed_at)}>{format_time(item.appealed_at)}</time>
           </header>
           <h2>Pedido de revisão</h2>
+          <p :if={item.appeal_context}>
+            <strong>{ReviewFeedback.context_label(item.appeal_context)}</strong> · Se você anular a infração, esse contexto poderá levar casos parecidos à revisão.
+          </p>
           <p class="message-text evidence">{item.appeal}</p>
           <strong>{category_label(item.category)} · {format_time(item.inserted_at)}</strong>
           <p>{item.reason}</p>
@@ -97,8 +113,8 @@ defmodule DevsnorteAdminBotWeb.ReviewLive do
           <.evidence message={item} />
           <div class="assessment">
             <strong>{category_label(item.verdict["category"])}</strong>
-            <span class="muted">Confiança {confidence_label(item.verdict["confidence"])}</span>
-            <p>{item.verdict["reason_pt"]}</p>
+            <span :if={item.verdict["confidence"]} class="muted">Confiança {confidence_label(item.verdict["confidence"])}</span>
+            <p :if={item.verdict["reason_pt"]}>{item.verdict["reason_pt"]}</p>
             <p :if={item.verdict["confidence"] in 0..Policy.deletion_threshold()} class="muted">
               A exclusão automática exige confiança acima de {Policy.deletion_threshold()}%.
             </p>
@@ -120,7 +136,16 @@ defmodule DevsnorteAdminBotWeb.ReviewLive do
               phx-value-id={item.id}
               phx-disable-with="Descartando…"
             >Descartar</button>
+            <.form :if={item.verdict["category"] == "none"} for={%{}} phx-submit="confirm" phx-value-id={item.id} id={"assign-#{item.id}"}>
+              <label for={"category-#{item.id}"}>Regra violada</label>
+              <select id={"category-#{item.id}"} name="category" required>
+                <option value="">Selecione a regra</option>
+                <option :for={category <- Judge.categories()} value={category}>{category_label(category)}</option>
+              </select>
+              <button class="btn btn-danger" type="submit" phx-disable-with="Confirmando…" data-confirm="Confirmar a infração e aplicar a regra selecionada?">Confirmar infração</button>
+            </.form>
             <button
+              :if={item.verdict["category"] != "none"}
               type="button"
               class="btn btn-danger"
               phx-click="confirm"

@@ -6,7 +6,7 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorker do
   use Oban.Worker, queue: :moderation, max_attempts: 10
 
   alias DevsnorteAdminBot.Moderation
-  alias DevsnorteAdminBot.Moderation.{Judge, Message, Policy, Screen}
+  alias DevsnorteAdminBot.Moderation.{AIInput, Judge, Message, Policy, Screen}
   alias DevsnorteAdminBot.Repo
 
   @media_rules %{
@@ -63,6 +63,13 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorker do
   end
 
   defp classify(message) do
+    case AIInput.review_reason(message.text) do
+      nil -> classify_content(message)
+      reason -> manual_review(message, reason)
+    end
+  end
+
+  defp classify_content(message) do
     images = Moderation.list_media(message.id)
 
     cond do
@@ -85,8 +92,15 @@ defmodule DevsnorteAdminBot.Moderation.ModerateWorker do
   defp judge(message, images, screen) do
     context = Moderation.conversation_context(message)
 
-    with {:ok, verdict} <- Judge.judge(message.text, images, context) do
-      Moderation.apply_verdict(message, screen, verdict, "bot")
+    case Judge.judge(message.text, images, context) do
+      {:ok, verdict} -> Moderation.apply_verdict(message, screen, verdict, "bot")
+      {:error, {:invalid_verdict, _}} -> manual_review(message, "invalid_verdict")
+      {:error, _} = error -> error
     end
+  end
+
+  defp manual_review(message, reason) do
+    verdict = %{"category" => "none", "review_reason" => reason}
+    Moderation.apply_verdict(message, nil, verdict, "bot")
   end
 end

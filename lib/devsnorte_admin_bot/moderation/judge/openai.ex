@@ -19,15 +19,24 @@ defmodule DevsnorteAdminBot.Moderation.Judge.OpenAI do
     }
 
     case Req.post(req(settings), url: "/v1/responses", json: body) do
-      {:ok, %Req.Response{status: 200, body: %{"status" => "completed"} = body}} ->
+      {:ok,
+       %Req.Response{status: 200, body: %{"status" => "completed", "output" => output} = body}}
+      when is_list(output) ->
         DevsnorteAdminBot.Operations.track(:openai, body)
-        output_text(body["output"])
 
-      {:ok, %Req.Response{status: 200, body: %{"status" => _} = body}} ->
-        {:error, {:incomplete, body["incomplete_details"]}}
+        case Enum.reject(output, &match?(%{"type" => "reasoning"}, &1)) do
+          [%{"type" => "message", "content" => [%{"type" => "output_text", "text" => json}]}] ->
+            {:ok, json}
 
-      {:ok, %Req.Response{status: status, body: body}} ->
-        {:error, {:http, status, body}}
+          _ ->
+            {:error, {:invalid_verdict, :unexpected_output}}
+        end
+
+      {:ok, %Req.Response{status: 200}} ->
+        {:error, {:invalid_verdict, :incomplete}}
+
+      {:ok, %Req.Response{status: status}} ->
+        {:error, {:http, status, :redacted}}
 
       {:error, exception} ->
         {:error, exception}
@@ -45,24 +54,12 @@ defmodule DevsnorteAdminBot.Moderation.Judge.OpenAI do
     %{type: "input_image", image_url: "data:#{mime};base64,#{Base.encode64(data)}", detail: "low"}
   end
 
-  defp output_text(output) do
-    parts =
-      for %{"type" => "message", "content" => content} <- List.wrap(output),
-          part <- content,
-          do: part
-
-    case Enum.find(parts, &(&1["type"] in ["output_text", "refusal"])) do
-      %{"type" => "output_text", "text" => json} -> {:ok, json}
-      %{"type" => "refusal"} = part -> {:error, {:refusal, part["refusal"]}}
-      nil -> {:error, :no_text_block}
-    end
-  end
-
   # config :req_options (e.g. a test plug, retry: false) overrides these defaults.
   defp req(settings) do
     [
       base_url: settings[:base_url],
       headers: [{"authorization", "Bearer #{settings[:api_key]}"}],
+      redirect: false,
       retry: :transient,
       receive_timeout: 60_000
     ]

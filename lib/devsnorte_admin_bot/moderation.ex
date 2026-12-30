@@ -11,9 +11,11 @@ defmodule DevsnorteAdminBot.Moderation do
   alias DevsnorteAdminBot.{Appeals, Roles, Audit, Identity.Membership}
 
   alias DevsnorteAdminBot.Moderation.{
+    AIInput,
     Action,
     ActionWorker,
     Infringement,
+    Judge,
     Member,
     Message,
     MessageMedia,
@@ -247,7 +249,7 @@ defmodule DevsnorteAdminBot.Moderation do
   end
 
   @doc """
-  Turns a Claude verdict into a stored outcome. `Policy.decide/2` is the only decision maker.
+  Applies `Policy.decide/3` and local review checks before storing an automatic verdict.
 
   One transaction: strike count, message update, infringement, actions and their
   `ActionWorker` jobs, so the jobs exist only if the transaction commits.
@@ -258,15 +260,15 @@ defmodule DevsnorteAdminBot.Moderation do
           {:ok, Policy.outcome() | :stale} | {:error, term()}
   def apply_verdict(%Message{} = message, screen, verdict, actor) do
     Multi.new()
-    |> verdict_steps(message, screen, verdict, actor, true)
+    |> verdict_steps(message, screen, verdict, actor, :automatic)
     |> run_verdict()
   end
 
   # A human confirmation resolves the review, even when the original uncertainty remains.
-  defp verdict_steps(multi, message, screen, verdict, actor, downgrade?) do
+  defp verdict_steps(multi, message, screen, verdict, actor, source) do
     multi
     |> Multi.run(:decision, fn _repo, _changes ->
-      {:ok, decide(message, verdict, active_strike_count(message), downgrade?)}
+      {:ok, decide(message, screen, verdict, source)}
     end)
     |> Multi.run(:message, fn _repo, %{decision: {outcome, verdict}} ->
       guarded_update(
@@ -300,11 +302,11 @@ defmodule DevsnorteAdminBot.Moderation do
     end
   end
 
-  defp decide(message, verdict, strikes, downgrade?) do
-    outcome = Policy.decide(verdict, strikes)
+  defp decide(message, screen, verdict, source) do
+    outcome = Policy.decide(verdict, active_strike_count(message), source)
 
-    with true <- downgrade? and outcome in [:strike, :strike_and_ban, :ban],
-         reason when is_binary(reason) <- ReviewFeedback.reason(message, verdict) do
+    with true <- source == :automatic and outcome in [:strike, :strike_and_ban, :ban],
+         reason when is_binary(reason) <- ReviewFeedback.reason(message, verdict, screen) do
       {:review, Map.put(verdict, "review_reason", reason)}
     else
       _ -> {outcome, verdict}
@@ -479,6 +481,7 @@ defmodule DevsnorteAdminBot.Moderation do
         where: m.group_jid == ^message.group_jid,
         where: m.sent_at >= ^start and m.sent_at < ^message.sent_at,
         where: is_nil(m.edited_at) or m.edited_at < ^message.sent_at,
+        where: fragment("length(CAST(? AS BLOB))", m.text) <= ^AIInput.max_bytes(),
         where: fragment("trim(?, char(9,10,13,32)) != ''", m.text),
         select: %{id: m.id, position: over(row_number(), order_by: [desc: m.sent_at, desc: m.id])}
 
@@ -491,10 +494,13 @@ defmodule DevsnorteAdminBot.Moderation do
         order_by: ^[desc: shared_words(message.text)],
         order_by: [desc: m.member_id == ^message.member_id, asc: d.position],
         limit: 50,
-        # Leave room to redact contacts that cross the 400-character cut.
-        select: {d.position, m.member_id, m.sent_at, fragment("substr(?, 1, 800)", m.text)}
+        select: {d.position, m.member_id, m.sent_at, m.text}
 
-    rows = query |> Repo.all(log: false) |> Enum.sort_by(&elem(&1, 0), :desc)
+    rows =
+      query
+      |> Repo.all(log: false)
+      |> Enum.reject(fn {_, _, _, text} -> AIInput.review_reason(text) end)
+      |> Enum.sort_by(&elem(&1, 0), :desc)
 
     {context, _} =
       Enum.map_reduce(rows, %{message.member_id => "autor"}, fn {_, id, at, text}, speakers ->
@@ -528,7 +534,7 @@ defmodule DevsnorteAdminBot.Moderation do
   end
 
   def member_history(jids), do: elem(Appeals.history(jids, nil), 0)
-  defdelegate request_review(jids, id, reason), to: Appeals, as: :request
+  defdelegate request_review(jids, id, reason, context \\ nil), to: Appeals, as: :request
   defdelegate list_appeals(), to: Appeals, as: :list
   defdelegate decide_appeal(id, decision, actor), to: Appeals, as: :decide
 
@@ -629,28 +635,32 @@ defmodule DevsnorteAdminBot.Moderation do
   An admin confirms a `:review` message without overwriting the original confidence.
   Returns `{:error, :not_in_review | :no_category | :not_found}` otherwise.
   """
-  def confirm_review(message_id, actor) do
+  def confirm_review(message_id, actor, category \\ nil) do
     if Roles.allowed?(actor, :review),
-      do: do_confirm_review(message_id, actor),
+      do: do_confirm_review(message_id, actor, category),
       else: {:error, :forbidden}
   end
 
-  defp do_confirm_review(message_id, actor) do
+  defp do_confirm_review(message_id, actor, selected) do
     case Repo.get(Message, message_id) do
       nil ->
         {:error, :not_found}
 
-      %Message{status: :review, verdict: %{"category" => category} = verdict} = message
-      when category != "none" ->
-        confirmed =
-          verdict
-          |> Map.delete("review_reason")
-          |> Map.merge(%{"violation" => true, "confirmed_by" => actor})
+      %Message{status: :review, verdict: %{"category" => "none"}} = message ->
+        if selected in Judge.categories() do
+          confirm(
+            message,
+            %{"category" => selected, "reason_pt" => "Infração identificada pela moderação."},
+            actor
+          )
+        else
+          {:error, :no_category}
+        end
 
-        Multi.new()
-        |> Multi.run(:reopen, fn _repo, _changes -> reopen(message) end)
-        |> verdict_steps(%{message | status: :pending}, nil, confirmed, actor, false)
-        |> run_verdict()
+      %Message{status: :review, verdict: %{"category" => category} = verdict} = message
+      when is_nil(selected) and
+             category in ~w(bet piracy political conduct sales audio voice_note sound_sticker group_status) ->
+        confirm(message, verdict, actor)
 
       %Message{status: :review} ->
         {:error, :no_category}
@@ -658,6 +668,18 @@ defmodule DevsnorteAdminBot.Moderation do
       %Message{} ->
         {:error, :not_in_review}
     end
+  end
+
+  defp confirm(message, verdict, actor) do
+    confirmed =
+      verdict
+      |> Map.delete("review_reason")
+      |> Map.merge(%{"violation" => true, "confirmed_by" => actor})
+
+    Multi.new()
+    |> Multi.run(:reopen, fn _repo, _changes -> reopen(message) end)
+    |> verdict_steps(%{message | status: :pending}, nil, confirmed, actor, :confirmed)
+    |> run_verdict()
   end
 
   defp reopen(message) do

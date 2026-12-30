@@ -4,6 +4,7 @@ defmodule DevsnorteAdminBot.Appeal do
   schema "appeals" do
     belongs_to :infringement, DevsnorteAdminBot.Moderation.Infringement
     field :request, :string
+    field :context, :string
     field :decision, :string
     field :reviewer, :string
     field :response, :string

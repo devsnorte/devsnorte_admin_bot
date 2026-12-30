@@ -8,7 +8,7 @@ defmodule DevsnorteAdminBotWeb.BridgePlug do
 
   import Plug.Conn
 
-  alias DevsnorteAdminBot.{Moderation, Signature}
+  alias DevsnorteAdminBot.{Appeals, Moderation, Portal, Signature}
 
   # A 5 MiB image is ~6.7 MB as base64, plus the JSON around it.
   @max_body_bytes 8_000_000
@@ -30,8 +30,8 @@ defmodule DevsnorteAdminBotWeb.BridgePlug do
   defp handle(conn, raw) do
     if authentic?(conn, raw) do
       with {:ok, %{} = attrs} <- Jason.decode(raw),
-           {:ok, _new_or_duplicate} <- deliver(attrs) do
-        conn |> send_resp(200, "") |> halt()
+           {:ok, result} <- deliver(attrs) do
+        reply(conn, result)
       else
         _invalid -> conn |> send_resp(422, "") |> halt()
       end
@@ -40,8 +40,23 @@ defmodule DevsnorteAdminBotWeb.BridgePlug do
     end
   end
 
-  defp deliver(%{"kind" => "portal_code"} = attrs),
-    do: DevsnorteAdminBot.Portal.register(attrs)
+  defp reply(conn, {:explanation, text}) do
+    conn
+    |> put_resp_header("cache-control", "private, no-store")
+    |> put_resp_content_type("application/json")
+    |> send_resp(200, Jason.encode!(%{explanation: text}))
+    |> halt()
+  end
+
+  defp reply(conn, _), do: conn |> send_resp(200, "") |> halt()
+
+  defp deliver(%{"kind" => "portal_code", "intent" => "explain"} = attrs) do
+    with {:ok, ids} <- Portal.register(attrs) do
+      {:ok, {:explanation, Appeals.explanation(ids)}}
+    end
+  end
+
+  defp deliver(%{"kind" => "portal_code"} = attrs), do: Portal.register(attrs)
 
   defp deliver(attrs), do: Moderation.ingest(attrs)
 

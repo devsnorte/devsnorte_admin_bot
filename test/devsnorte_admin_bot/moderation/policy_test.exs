@@ -43,10 +43,13 @@ defmodule DevsnorteAdminBot.Moderation.PolicyTest do
   test "sales that is not a violation does nothing",
     do: assert(Policy.decide(v("sales", 100, false), 0) == :none)
 
-  test "an admin-confirmed sales verdict is a strike like any other category" do
+  test "only the trusted confirmation path can override review" do
     confirmed = Map.put(v("sales", 100), "confirmed_by", "admin@x")
-    assert Policy.decide(confirmed, 0) == :strike
-    assert Policy.decide(confirmed, 2) == :strike_and_ban
+    assert Policy.decide(confirmed, 0) == :review
+    assert Policy.decide(Map.put(v("conduct", 100), "confirmed_by", "admin@x"), 2) == :review
+    assert Policy.decide(confirmed, 0, :confirmed) == :strike
+    assert Policy.decide(confirmed, 2, :confirmed) == :strike_and_ban
+    assert Policy.decide(v("unexpected", 100), 2) == :review
   end
 
   test "violation with category none is reviewed, never punished",

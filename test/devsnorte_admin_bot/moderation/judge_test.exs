@@ -26,9 +26,14 @@ defmodule DevsnorteAdminBot.Moderation.JudgeTest do
     assert {:ok, @verdict} = Judge.judge("aposte aqui")
   end
 
-  test "a refusal part is an error" do
-    stub(reply(completed([%{"type" => "refusal", "refusal" => "não posso"}])))
-    assert {:error, {:refusal, "não posso"}} = Judge.judge("x")
+  test "refusals and multiple outputs are rejected without returning provider text" do
+    text = output_text(@verdict)
+    refusal = %{"type" => "refusal", "refusal" => "não posso"}
+
+    for parts <- [[refusal], [text, refusal], [text, text]] do
+      stub(reply(completed(parts)))
+      assert {:error, {:invalid_verdict, :unexpected_output}} = Judge.judge("x")
+    end
   end
 
   test "an incomplete response is an error" do
@@ -40,12 +45,12 @@ defmodule DevsnorteAdminBot.Moderation.JudgeTest do
       })
     )
 
-    assert {:error, {:incomplete, %{"reason" => "max_output_tokens"}}} = Judge.judge("x")
+    assert {:error, {:invalid_verdict, :incomplete}} = Judge.judge("x")
   end
 
   test "no output_text is an error" do
     stub(reply(completed([])))
-    assert {:error, :no_text_block} = Judge.judge("x")
+    assert {:error, {:invalid_verdict, :unexpected_output}} = Judge.judge("x")
   end
 
   test "HTTP 429 returns immediately without retry" do
@@ -53,7 +58,7 @@ defmodule DevsnorteAdminBot.Moderation.JudgeTest do
       conn |> Plug.Conn.put_status(429) |> Req.Test.json(%{"error" => "rate limited"})
     end)
 
-    assert {:error, {:http, 429, _}} = Judge.judge("x")
+    assert {:error, {:http, 429, :redacted}} = Judge.judge("x")
   end
 
   test "a verdict missing a required key is invalid" do
@@ -86,13 +91,37 @@ defmodule DevsnorteAdminBot.Moderation.JudgeTest do
     assert {:ok, ^verdict} = Judge.judge("x")
   end
 
-  test "redacts the reason and discards fields that could bypass human review" do
-    verdict =
-      Map.merge(@verdict, %{"reason_pt" => "Contato em a@example.org", "confirmed_by" => "bot"})
+  test "redacts the reason before storing it" do
+    verdict = %{@verdict | "reason_pt" => "Contato em a@example.org"}
 
     stub(reply(completed([output_text(verdict)])))
     assert {:ok, result} = Judge.judge("x")
     assert result == %{@verdict | "reason_pt" => "Contato em [email]"}
+  end
+
+  test "rejects untrusted metadata, ambiguous JSON and unsafe or contradictory responses" do
+    for verdict <- [
+          Map.put(@verdict, "confirmed_by", "admin"),
+          Map.put(@verdict, "dismissed_by", "admin"),
+          %{@verdict | "violation" => false},
+          %{@verdict | "violation" => false, "category" => "none"},
+          %{@verdict | "category" => "none"},
+          %{@verdict | "reason_pt" => "   "},
+          %{@verdict | "reason_pt" => "Texto\nem duas linhas."},
+          %{@verdict | "reason_pt" => "Acesse https://example.org"},
+          %{@verdict | "reason_pt" => "Texto\u202Eoculto"},
+          %{@verdict | "reason_pt" => String.duplicate("a", 1025)}
+        ] do
+      stub(reply(completed([output_text(verdict)])))
+      assert {:error, {:invalid_verdict, _}} = Judge.judge("x")
+    end
+
+    duplicate = String.replace_prefix(Jason.encode!(@verdict), "{", ~s({"confidence":1,))
+
+    for json <- [duplicate, "invalid", String.duplicate(" ", 4096) <> Jason.encode!(@verdict)] do
+      stub(reply(completed([%{"type" => "output_text", "text" => json}])))
+      assert {:error, {:invalid_verdict, _}} = Judge.judge("x")
+    end
   end
 
   test "message text cannot close the <mensagem> tag" do

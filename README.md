@@ -17,7 +17,11 @@ Para receber mensagens, configure a [integração com WhatsApp](bridge/README.md
 
 ## Minhas infrações
 
-Envie `/infracoes` no privado do bot. Abra o link da primeira mensagem e cole na página o código que vem sozinho na segunda. O código é de uso único e vale por cinco minutos. A sessão dura 30 minutos e pode ser encerrada em **Sair**.
+Pergunte ao bot no privado “Por que levei uma infração?” ou “Por que apagaram minha mensagem?”. Ele explica a regra do registro mais recente da sua conta, informa a data no horário de Belém e avisa se já houve revisão. A bridge reconhece a pergunta localmente. O texto da conversa privada fica fora do painel e dos serviços de IA.
+
+Para consultar o histórico, você também pode enviar `/infracoes`. Abra o link da primeira mensagem e cole na página o código que vem sozinho na segunda. O código é de uso único e vale por cinco minutos. A sessão dura 30 minutos e pode ser encerrada em **Sair**.
+
+Escreva diretamente ao bot. Ele ignora mensagens encaminhadas, editadas ou com mais de 1.024 bytes. Espere 30 segundos entre pedidos de código, inclusive se alternar entre infrações e ranking.
 
 A página mostra as infrações vinculadas aos identificadores da conta no WhatsApp. Em **Solicitar revisão**, explique o contexto e envie o pedido. Cada infração aceita um pedido. Acompanhe a decisão voltando à página. Os admins podem manter ou anular a infração em **Revisão**. A anulação não recoloca ninguém no grupo.
 
@@ -39,11 +43,13 @@ Em produção, `RETENTION=on` ativa a [limpeza de conteúdo](lib/devsnorte_admin
 
 1. A integração em Go envia a mensagem ao Phoenix. [Moderation](lib/devsnorte_admin_bot/moderation.ex) registra a entrega no SQLite, verifica sequências de figurinhas e agenda a classificação no Oban.
 2. [ModerateWorker](lib/devsnorte_admin_bot/moderation/moderate_worker.ex) aplica as regras diretas de mídia. Para avaliar imagens e textos sinalizados, o bot seleciona até 50 trechos do mesmo grupo desde a meia-noite de Belém. Mantém as 40 falas mais recentes e prioriza, nas demais, termos em comum e mensagens do mesmo autor.
-3. [Policy](lib/devsnorte_admin_bot/moderation/policy.ex) só permite exclusão automática por IA quando a confiança estimada supera 85% e há evidência na própria mensagem. As demais suspeitas ficam em **Revisão**, sem infração ou exclusão automática. Vendas e Status do grupo sempre exigem confirmação dos admins.
-4. [ReviewFeedback](lib/devsnorte_admin_bot/moderation/review_feedback.ex) encaminha justificativas inconclusivas para revisão. Também compara as justificativas da IA com as de mensagens dos últimos sete dias que os admins descartaram ou anularam no mesmo grupo, categoria e tipo de mensagem. A comparação é local e exclui o texto dos pedidos de revisão.
+3. [Policy](lib/devsnorte_admin_bot/moderation/policy.ex) só permite exclusão automática por IA quando a confiança estimada supera 85% e há evidência na própria mensagem. Para textos sem imagem, a triagem do texto isolado também precisa sinalizar a mesma regra. As demais suspeitas ficam em **Revisão**, sem infração ou exclusão automática. Vendas e Status do grupo sempre exigem confirmação dos admins.
+4. [ReviewFeedback](lib/devsnorte_admin_bot/moderation/review_feedback.ex) pede revisão quando a justificativa é inconclusiva ou a suspeita de aposta não aponta divulgação. Em casos de conduta, também encaminha reações sem palavras e suspeitas de insulto de uma palavra, mesmo com uma menção. Compara as justificativas da IA com as de mensagens dos últimos sete dias que os admins descartaram ou anularam no mesmo grupo, categoria e tipo de mensagem.
 5. [ActionWorker](lib/devsnorte_admin_bot/moderation/action_worker.ex) verifica o modo de execução antes de apagar mensagens, enviar avisos ou remover membros.
 
-Se as justificativas apontarem o mesmo contexto de humor, citação, discussão técnica ou notícia, uma correção anterior basta para pedir revisão. Para suspeitas de insulto, o bot exige três correções anteriores. Essa última regra não se aplica quando a justificativa aponta também ameaça, assédio ou discriminação.
+Antes de chamar a IA, o bot separa textos e legendas com mais de 16 KiB ou com sinais de instruções dirigidas ao modelo. Eles ficam fora do histórico enviado à IA e recebem zero ponto no ranking por assunto. Esses casos e as respostas inválidas da IA vão para **Revisão**. O admin pode descartar o caso ou escolher a regra antes de confirmar. Citar um exemplo de prompt injection numa discussão técnica pode acionar essa revisão.
+
+Se as justificativas apontarem o mesmo contexto de humor, citação, discussão técnica ou notícia, uma correção anterior basta para pedir revisão. Quando os admins aceitam um pedido, a opção de contexto marcada pelo membro também entra nessa comparação local, mesmo se a IA tiver deixado esse detalhe de fora. O texto livre do pedido fica fora da comparação e dos serviços de IA. Para suspeitas de insulto sem contexto em comum, o bot exige três correções anteriores. Essa última regra não se aplica quando a justificativa aponta também ameaça, assédio ou discriminação.
 
 Consulte o [mapa do código](docs/CODEBASE_MAP.md) e o [guia de implantação](deploy/README.md) para mais detalhes.
 

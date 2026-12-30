@@ -237,7 +237,7 @@ defmodule DevsnorteAdminBotWeb.Components do
   def error_message(:ban_pending), do: "Já existe uma remoção pendente para este membro."
   def error_message(:no_messages), do: "Sem mensagens do membro: não há grupo para a remoção."
   def error_message(:not_in_review), do: "Esta mensagem não está mais em revisão."
-  def error_message(:no_category), do: "Sem categoria: não dá para confirmar, descarte."
+  def error_message(:no_category), do: "Selecione uma regra válida para confirmar a infração."
   def error_message(:not_failed), do: "Esta ação não está com falha."
   def error_message(reason), do: "Erro inesperado: #{inspect(reason)}"
 end
